@@ -1,0 +1,160 @@
+.TH USBREP 1 "December 2026" "usbrep 0.1.0" "User Commands"
+.SH NAME
+usbrep \- interactive Linux USB, USB-C, Power Delivery, and cable reporter
+.SH SYNOPSIS
+.B usbrep
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B usbrep
+is an interactive, wide UTF-8
+.BR ncursesw (3NCURSES)
+utility for inspecting attached USB devices, hubs, host controllers, USB Type-C
+ports, USB Power Delivery (PD) profiles, USB-C E-Marker cable chips, and
+USB4 / Thunderbolt routers and retimers on Linux.
+.PP
+It reads directly from Linux kernel
+.I sysfs
+interfaces without requiring root privileges or external USB libraries, listens
+to kernel
+.B NETLINK_KOBJECT_UEVENT
+notifications for live hotplug updates, and polls live voltage, current, and
+calculated power consumption/delivery every second.
+.PP
+When a new device or cable is connected, it is highlighted in a distinct accent
+color for 30 seconds before transitioning to normal colors.
+When a device or cable is unplugged, it remains in the tree greyed out with all
+previously gathered information intact and traversable, and is not re-probed
+until reconnected.
+.SH OPTIONS
+.TP
+.BR \-d ", " \-\-dump
+Print the full UTF-8 topology tree to standard output and exit without starting
+the interactive interface.
+.TP
+.BR \-V ", " \-\-version
+Display version information and exit.
+.TP
+.BR \-h ", " \-\-help
+Display a short usage summary and exit.
+.SH INTERACTIVE CONTROLS
+.TP
+.BR Up ", " k
+Move the selection cursor up one visible row in the topology tree.
+.TP
+.BR Down ", " j
+Move the selection cursor down one visible row in the topology tree.
+.TP
+.BR Right ", " l
+Expand a collapsed node to expose its children and connected information, or
+step into the first child if already expanded.
+.TP
+.BR Left ", " h
+Collapse an expanded node, or jump to its parent node if already collapsed or
+a leaf node.
+.TP
+.BR Enter ", " Space
+Toggle expand/collapse on the selected node.
+.TP
+.BR Home ", " g " / " End ", " G
+Jump to the first or last visible row in the tree.
+.TP
+.BR PgUp " / " PgDn
+Scroll up or down by 10 rows.
+.TP
+.BR Tab
+Switch keyboard focus between the Topology Tree and the scrollable Details
+pane (the active pane border highlights in amber/gold).
+.TP
+.BR [ ", " ]
+Scroll the Details pane up or down without leaving the Topology Tree.
+.TP
+.BR /
+Enter live search/filter mode (matches device names, VID:PID, drivers, and
+OS \fI/dev/*\fR nodes). Press
+.B Enter
+to keep the filter or
+.B Esc
+to clear it.
+.TP
+.BR e ", " E
+Export a timestamped plain-text report
+(\fIusbrep-report-YYYYMMDD-HHMMSS.txt\fR) of the entire USB and cable tree to
+the current working directory.
+.TP
+.BR r ", " R
+Manually rescan Linux sysfs and merge any changes into the live tree.
+.TP
+.BR p ", " P
+On a USB Type-C port whose normal sysfs telemetry is incomplete (0V / 0A),
+prompt for confirmation and run a read-only
+.BR sudo (8)
+inspection of kernel
+.I debugfs
+(\fI/sys/kernel/debug/usb/ucsi\fR and \fItcpm\fR).
+Skipped automatically if live telemetry is already available without root.
+.TP
+.BR q ", " Q ", " Esc
+Quit
+.BR usbrep .
+.SH LIVE POWER SIGN CONVENTION
+For USB Type-C ports with live voltage and current telemetry (via
+.I power_supply
+or its
+.I hwmon
+sensor bridge):
+.TP
+.B Positive values
+Indicate power received by this computer (sink / charging), e.g.,
+.BR "20.00 V x 3.25 A = 65.00 W" .
+.TP
+.B Negative values
+Indicate power transmitted by this computer to an external device (source /
+discharging), e.g.,
+.BR "12.00 V x -6.00 A = -72.00 W" .
+.SH COLOR SCHEME
+.B usbrep
+uses the UEI color profile (adopted from UEI-Logg) on 256-color terminals with
+automatic 8-color fallbacks: deep navy background, bright sun-yellow labels,
+amber/gold active border, forest-green details border, warm orange on sea-blue
+selection, coral-pink highlights for newly connected items (30 seconds), and
+dim grey for unplugged items.
+.SH DATA SOURCES
+.TP
+.I /sys/class/typec/
+USB Type-C ports, roles, Power Delivery revisions, attached cables and E-Marker
+identity VDOs, plugs, partners, and Alternate Modes.
+.TP
+.I /sys/class/usb_power_delivery/
+Source and Sink Power Delivery Object (PDO) capabilities.
+.TP
+.I /sys/class/power_supply/
+Correlated UCSI/USB power supplies and
+.I hwmon
+voltage/current telemetry.
+.TP
+.I /sys/bus/thunderbolt/devices/
+USB4 and Thunderbolt host/device routers and retimer chips.
+.TP
+.I /sys/bus/usb/devices/
+USB host controllers, hubs, connected devices, interfaces, bound drivers,
+speeds, and runtime power management state.
+.TP
+.I /usr/share/hwdata/usb.ids ", " /usr/share/misc/usb.ids
+Optional USB vendor and product ID database for human-readable names.
+.SH ENVIRONMENT
+.TP
+.B TERM
+Terminal type used by
+.BR ncursesw (3NCURSES).
+Set to a 256-color capable terminal (such as
+.IR xterm-256color )
+for the full UEI color profile.
+.TP
+.B LANG ", " LC_ALL
+Locale settings; a UTF-8 locale is recommended for box-drawing and tree glyphs.
+.SH SEE ALSO
+.BR lsusb (8),
+.BR usb-devices (1),
+.BR udevadm (8)
+.SH AUTHOR
+Täpp Anders Sikvall <anders@sikvall.se>

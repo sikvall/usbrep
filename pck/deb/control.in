@@ -1,0 +1,13 @@
+Package: @PKG_NAME@
+Version: @PKG_VERSION@-1
+Section: utils
+Priority: optional
+Architecture: @DEB_ARCH@
+Depends: libc6, libncursesw6 | libncursesw5
+Recommends: usb.ids | usbutils
+Maintainer: Täpp Anders Sikvall <anders@sikvall.se>
+Description: Interactive Linux USB, USB-C, Power Delivery, and cable reporter
+ usbrep is an interactive wide-UTF-8 ncursesw utility that inspects attached
+ USB devices, hubs, USB Type-C ports, Power Delivery profiles (PDOs),
+ E-Marker cable chips, live voltage/current/power telemetry, and USB4 /
+ Thunderbolt routers and retimers directly from Linux sysfs.

@@ -1,16 +1,130 @@
-# Simple USB Reporting Tool
+# usbrep — Linux USB & Cable Reporter Tool
 
-For Linux based operating systems.
+`usbrep` is an interactive, wide UTF-8 `ncursesw` tool written in C11 for Linux that inspects and reports comprehensive information about attached USB devices, hubs, controllers, USB Type-C ports, Power Delivery (PD) profiles, USB-C E-Marker cable chips, live charging telemetry, and USB4 / Thunderbolt routers and retimers.
 
-# Structure
-* src - source code
-* bin - compiled binaries
-* dst - distribution files
-* doc - documentation files
+It reads directly from Linux kernel `sysfs` interfaces with zero external USB library dependencies (`libc` + `ncursesw` only), runs as a normal user for everything possible, and uses the **UEI color profile** (adopted from [UEI-Logg](https://github.com/sikvall/UEI-Logg)).
 
-- README.md - Contains the latest info about the procject
+---
 
-* CHANGELOG.md - The changes to a new release is noted here.
+## Features
 
-* PROJECT.md - Plans, ideas and all sorts of stuff goes here.
+- **USB Type-C, Power Delivery & E-Marker Cables (`/sys/class/typec`, `/sys/class/usb_power_delivery`)**
+  - Port roles (Host/Device, Source/Sink, VCONN), PD revision, physical chassis location, and cross-linked USB bus devices (`Connected USB`)
+  - Full **E-Marker cable chip decoding** (`id_header`, `cert_stat` USB-IF XID, `product` VID/PID/bcdDevice, HW/FW revision, max wattage/voltage/current, speed rating up to USB4 80 Gbps, EPR 240W, VBUS-through, SOP'' dual-plug, latency/length, and Active Cable VDO2 optical/retimer/thermal limits)
+  - Expandable **Source & Sink Power Delivery Objects (PDOs)** (Fixed, Variable, Battery, and Programmable PPS profiles) for both ports and partners
+  - Partner identity VDO decoding and Alternate Mode decoding (DisplayPort pin assignments, Thunderbolt)
+- **Live Charging, PD & QC Power Telemetry (`/sys/class/power_supply`, `hwmon`, `/sys/class/extcon`)**
+  - Polls live voltage, current, and calculated power (`V x A = W`) every second across USB-PD, PPS, QC / fast-charge supplies, `hwmon` mV/mA sensors, `extcon`, and system batteries (`BAT*`)
+  - **Signed power convention**: **positive** when this computer is receiving power (charging/sink), **negative** when transmitting power to an external device (sourcing, e.g. `12.00 V x -6.00 A = -72.00 W`)
+- **USB Bus Topology, Binary Descriptors & OS Device Nodes (`/sys/bus/usb/devices`)**
+  - Full bus/hub/device/interface tree with `usb.ids` vendor/product lookup, speeds, lanes, runtime PM uptime, and downstream hub power rollup (`mA`)
+  - Parses cached sysfs binary `descriptors` (without root or waking suspended devices) for `bcdDevice`, Self/Bus-Powered, Remote Wakeup, and per-interface **Endpoints** (address, direction, transfer type, max packet size, polling interval)
+  - Maps USB interfaces directly to Linux OS device nodes (`/dev/video*`, `/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/sd*`, `/dev/input/event*`, `net:<iface>`, `audio:<card>`, `hci*`)
+- **USB4 / Thunderbolt (`/sys/bus/thunderbolt/devices`)**
+  - Displays host/device routers, cable/port retimers, generation, NVM firmware, authorization, and RX/TX lane speeds
+- **Live Hotplug & Retention (`NETLINK_KOBJECT_UEVENT`)**
+  - Reacts immediately when devices or cables are plugged in or removed
+  - Newly connected items highlight in a vivid accent color (`[NEW]`) for **30 seconds** before returning to normal colors
+  - Unplugged items stay in the tree greyed out (`[unplugged]`) with all gathered info intact and traversable, and are not re-probed until reconnected
+- **Interactive TUI Ergonomics**
+  - Flicker-free atomic `wnoutrefresh()` + `doupdate()` rendering
+  - Scrollable Details pane (`Tab` or `[` / `]`), live case-insensitive search/filter (`/`), timestamped plain-text report export (`e`), and restrictive on-demand `sudo` debugfs probing (`p`) only when normal sysfs lacks live telemetry
 
+---
+
+## Requirements
+
+- Linux (sysfs + `AF_NETLINK`)
+- GCC (C11)
+- GNU `make`
+- `pkg-config`
+- Wide-character `ncurses` development files (`libncursesw-dev` on Debian/Ubuntu, `ncurses-devel` on Fedora/RHEL, `ncurses` on Arch, `ncurses-dev` on Alpine)
+- Optional: `usb.ids` (`usbutils` / `hwdata`) for human-readable vendor and product names
+
+---
+
+## Building & Installing
+
+`usbrep` uses a standalone GNU-compatible `./configure` + `Makefile` build system (no Autotools required):
+
+```bash
+./configure
+make all
+sudo make install
+```
+
+`make install` installs the `usbrep` executable (`$(PREFIX)/bin/usbrep`) and the man page (`$(PREFIX)/share/man/man1/usbrep.1`).
+
+Common configure and make options:
+
+```bash
+./configure --prefix=/usr          # Install under /usr instead of /usr/local
+make install DESTDIR=/tmp/stage    # Staged installation
+sudo make uninstall                # Remove installed binary and man page
+make clean                         # Remove compiled objects and binary
+make distclean                     # Also remove generated Makefile, config.h, dst/*
+```
+
+---
+
+## Building Distribution Packages
+
+Packaging targets output all built packages and recipes into `dst/`:
+
+```bash
+make dist       # Source tarball: dst/usbrep-<version>.tar.gz
+make deb        # Debian / Ubuntu package: dst/usbrep_<version>-1_<arch>.deb
+make rpm        # Red Hat / Fedora / RHEL .spec (and .rpm if rpmbuild is installed)
+make arch       # Arch Linux PKGBUILD + tarball in dst/arch/ (runs makepkg if installed)
+make alpine     # Alpine Linux APKBUILD + tarball in dst/alpine/
+make packages   # Build all of the above into dst/
+```
+
+---
+
+## Usage
+
+```bash
+usbrep              # Launch the interactive ncursesw explorer
+usbrep --dump       # Print the UTF-8 topology tree to stdout and exit
+usbrep --version    # Show version, build date, author, and license
+usbrep --help       # Show CLI options
+man usbrep          # Read the installed manual page (or: man -l doc/usbrep.1)
+```
+
+### Interactive Controls
+
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` (or `k` / `j`) | Move selection (or scroll Details when Details is focused) |
+| `→` (or `l`) | Expand collapsed node, or step into its first child |
+| `←` (or `h`) | Collapse expanded node, or jump to its parent |
+| `Enter` / `Space` | Toggle expand / collapse |
+| `Tab` | Switch focus between Topology Tree and Details pane |
+| `[` / `]` | Scroll Details pane up / down without leaving the tree |
+| `/` | Live search/filter (`Enter` to keep, `Esc` to clear) |
+| `e` | Export a timestamped report (`usbrep-report-YYYYMMDD-HHMMSS.txt`) |
+| `r` | Manually rescan Linux sysfs |
+| `p` | On-demand `sudo` debugfs probe (only if normal sysfs lacks live V/A/W) |
+| `q` / `Esc` | Quit (or clear active filter first on `Esc`) |
+
+---
+
+## Project Structure
+
+- `src/` — C11 source and header files (Linux kernel coding style; `src/version.h` is the single source of version/build metadata)
+- `bin/` — Compiled binary (`bin/usbrep`)
+- `dst/` — Distribution packages, tarballs, and packaging recipes
+- `doc/` — Man page (`doc/usbrep.1`) and documentation
+- `pck/` — Templates for Debian/Ubuntu, RPM, Arch Linux, and Alpine Linux
+- `README.md` — Project overview, build, and usage guide
+- `CHANGELOG.md` — Release history
+- `PROJECT.md` — Architecture, design notes, and roadmap
+- `LICENSE` — MIT License
+
+---
+
+## Author & License
+
+Written by **Täpp Anders Sikvall** `<anders@sikvall.se>`.
+Released under the **MIT License** — see [LICENSE](file:///home/anders/dev/usbrep/LICENSE).

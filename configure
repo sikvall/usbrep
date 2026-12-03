@@ -1,0 +1,207 @@
+#!/bin/sh
+#
+# GNU-compatible configure script for usbrep
+#
+# Supports standard GNU installation directory options and environment
+# variables without requiring GNU Autotools.
+#
+
+set -eu
+
+VERSION_HDR="src/version.h"
+if [ ! -r "$VERSION_HDR" ]; then
+	echo "configure: error: missing $VERSION_HDR" >&2
+	exit 1
+fi
+
+PACKAGE_NAME="$(sed -n 's/^#define[[:space:]]*USBREP_NAME[[:space:]]*"\([^"]*\)".*/\1/p' "$VERSION_HDR")"
+PACKAGE_VERSION="$(sed -n 's/^#define[[:space:]]*USBREP_VERSION[[:space:]]*"\([^"]*\)".*/\1/p' "$VERSION_HDR")"
+
+if [ -z "$PACKAGE_NAME" ] || [ -z "$PACKAGE_VERSION" ]; then
+	echo "configure: error: failed to parse name/version from $VERSION_HDR" >&2
+	exit 1
+fi
+
+PREFIX="/usr/local"
+BINDIR=""
+MANDIR=""
+DOCDIR=""
+
+CC="${CC:-gcc}"
+CFLAGS="${CFLAGS:--O2 -g}"
+CPPFLAGS="${CPPFLAGS:-}"
+LDFLAGS="${LDFLAGS:-}"
+PKG_CONFIG="${PKG_CONFIG:-pkg-config}"
+
+usage() {
+	cat <<EOF
+Usage: ./configure [OPTIONS] [VAR=VALUE]...
+
+Configuration options:
+  -h, --help              Display this help and exit
+  -V, --version           Display version information and exit
+
+Installation directories:
+  --prefix=PREFIX         Install architecture-independent files in PREFIX
+                          [${PREFIX}]
+  --bindir=DIR            User executables [PREFIX/bin]
+  --mandir=DIR            Man documentation [PREFIX/share/man]
+  --docdir=DIR            Documentation root [PREFIX/share/doc/${PACKAGE_NAME}]
+
+Influential environment variables:
+  CC                      C compiler command [${CC}]
+  CFLAGS                  C compiler flags [${CFLAGS}]
+  CPPFLAGS                C preprocessor flags
+  LDFLAGS                 Linker flags
+  PKG_CONFIG              Path to pkg-config utility [${PKG_CONFIG}]
+EOF
+}
+
+for arg in "$@"; do
+	case "$arg" in
+	-h|--help)
+		usage
+		exit 0
+		;;
+	-V|--version)
+		echo "${PACKAGE_NAME} configure ${PACKAGE_VERSION}"
+		exit 0
+		;;
+	--prefix=*)
+		PREFIX="${arg#--prefix=}"
+		;;
+	--bindir=*)
+		BINDIR="${arg#--bindir=}"
+		;;
+	--mandir=*)
+		MANDIR="${arg#--mandir=}"
+		;;
+	--docdir=*)
+		DOCDIR="${arg#--docdir=}"
+		;;
+	CC=*)
+		CC="${arg#CC=}"
+		;;
+	CFLAGS=*)
+		CFLAGS="${arg#CFLAGS=}"
+		;;
+	CPPFLAGS=*)
+		CPPFLAGS="${arg#CPPFLAGS=}"
+		;;
+	LDFLAGS=*)
+		LDFLAGS="${arg#LDFLAGS=}"
+		;;
+	PKG_CONFIG=*)
+		PKG_CONFIG="${arg#PKG_CONFIG=}"
+		;;
+	*)
+		echo "configure: error: unrecognized option: $arg" >&2
+		echo "Try './configure --help' for more information." >&2
+		exit 1
+		;;
+	esac
+done
+
+[ -n "$BINDIR" ] || BINDIR="${PREFIX}/bin"
+[ -n "$MANDIR" ] || MANDIR="${PREFIX}/share/man"
+[ -n "$DOCDIR" ] || DOCDIR="${PREFIX}/share/doc/${PACKAGE_NAME}"
+
+printf "checking for C compiler (%s)... " "$CC"
+if ! command -v "$CC" >/dev/null 2>&1; then
+	echo "no"
+	echo "configure: error: C compiler '$CC' not found" >&2
+	exit 1
+fi
+echo "yes"
+
+printf "checking whether %s supports C11... " "$CC"
+if ! printf 'int main(void) { _Static_assert(1, "ok"); return 0; }\n' | \
+	"$CC" -std=c11 -x c - -o /dev/null 2>/dev/null; then
+	echo "no"
+	echo "configure: error: C compiler '$CC' does not support -std=c11" >&2
+	exit 1
+fi
+echo "yes"
+
+printf "checking for pkg-config (%s)... " "$PKG_CONFIG"
+HAS_PKG_CONFIG=0
+if command -v "$PKG_CONFIG" >/dev/null 2>&1; then
+	HAS_PKG_CONFIG=1
+	echo "yes"
+else
+	echo "no"
+fi
+
+NCURSES_CFLAGS=""
+NCURSES_LIBS=""
+
+printf "checking for ncursesw... "
+if [ "$HAS_PKG_CONFIG" -eq 1 ] && "$PKG_CONFIG" --exists ncursesw 2>/dev/null; then
+	NCURSES_CFLAGS="$("$PKG_CONFIG" --cflags ncursesw)"
+	NCURSES_LIBS="$("$PKG_CONFIG" --libs ncursesw)"
+	echo "yes (pkg-config)"
+else
+	NCURSES_LIBS="-lncursesw"
+	if printf '#include <ncursesw/ncurses.h>\nint main(void) { return 0; }\n' | \
+		"$CC" -std=c11 -x c - $NCURSES_LIBS -o /dev/null 2>/dev/null; then
+		echo "yes (direct)"
+	else
+		echo "no"
+		echo "configure: error: ncursesw development files not found" >&2
+		echo "Install libncursesw-dev / ncurses-devel and retry." >&2
+		exit 1
+	fi
+fi
+
+FINAL_CFLAGS="-std=c11 -Wall -Wextra -Wpedantic ${CFLAGS} ${NCURSES_CFLAGS}"
+FINAL_CPPFLAGS="-D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE_EXTENDED ${CPPFLAGS}"
+FINAL_LIBS="${NCURSES_LIBS}"
+
+escape_sed() {
+	printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'
+}
+
+P_NAME="$(escape_sed "$PACKAGE_NAME")"
+P_VER="$(escape_sed "$PACKAGE_VERSION")"
+P_CC="$(escape_sed "$CC")"
+P_CFLAGS="$(escape_sed "$FINAL_CFLAGS")"
+P_CPPFLAGS="$(escape_sed "$FINAL_CPPFLAGS")"
+P_LDFLAGS="$(escape_sed "$LDFLAGS")"
+P_LIBS="$(escape_sed "$FINAL_LIBS")"
+P_PREFIX="$(escape_sed "$PREFIX")"
+P_BINDIR="$(escape_sed "$BINDIR")"
+P_MANDIR="$(escape_sed "$MANDIR")"
+P_DOCDIR="$(escape_sed "$DOCDIR")"
+
+echo "creating src/config.h"
+sed \
+	-e "s|@PREFIX@|${P_PREFIX}|g" \
+	src/config.h.in > src/config.h
+
+echo "creating Makefile"
+sed \
+	-e "s|@PACKAGE_NAME@|${P_NAME}|g" \
+	-e "s|@PACKAGE_VERSION@|${P_VER}|g" \
+	-e "s|@CC@|${P_CC}|g" \
+	-e "s|@CFLAGS@|${P_CFLAGS}|g" \
+	-e "s|@CPPFLAGS@|${P_CPPFLAGS}|g" \
+	-e "s|@LDFLAGS@|${P_LDFLAGS}|g" \
+	-e "s|@LIBS@|${P_LIBS}|g" \
+	-e "s|@PREFIX@|${P_PREFIX}|g" \
+	-e "s|@BINDIR@|${P_BINDIR}|g" \
+	-e "s|@MANDIR@|${P_MANDIR}|g" \
+	-e "s|@DOCDIR@|${P_DOCDIR}|g" \
+	Makefile.in > Makefile
+
+cat <<EOF
+
+Configuration summary for ${PACKAGE_NAME} ${PACKAGE_VERSION}:
+  Compiler:     ${CC}
+  CFLAGS:       ${FINAL_CFLAGS}
+  LIBS:         ${FINAL_LIBS}
+  Prefix:       ${PREFIX}
+  Bindir:       ${BINDIR}
+  Docdir:       ${DOCDIR}
+
+Run 'make all' to build, and 'make install' to install.
+EOF

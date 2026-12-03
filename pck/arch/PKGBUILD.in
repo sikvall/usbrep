@@ -1,0 +1,24 @@
+# Maintainer: Täpp Anders Sikvall <anders@sikvall.se>
+pkgname=@PKG_NAME@
+pkgver=@PKG_VERSION@
+pkgrel=1
+pkgdesc="Interactive Linux USB, USB-C, Power Delivery, and cable reporter"
+arch=('x86_64' 'aarch64' 'armv7h')
+url="https://github.com/anders/usbrep"
+license=('MIT')
+depends=('ncurses')
+optdepends=('hwdata: human-readable USB vendor and product names')
+makedepends=('gcc' 'make' 'pkgconf')
+source=("${pkgname}-${pkgver}.tar.gz")
+sha256sums=('@TARBALL_SHA256@')
+
+build() {
+	cd "${srcdir}/${pkgname}-${pkgver}"
+	./configure --prefix=/usr
+	make all
+}
+
+package() {
+	cd "${srcdir}/${pkgname}-${pkgver}"
+	make DESTDIR="${pkgdir}" install
+}

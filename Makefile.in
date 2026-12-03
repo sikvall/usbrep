@@ -1,0 +1,190 @@
+# Generated from Makefile.in by ./configure
+
+PACKAGE_NAME    = @PACKAGE_NAME@
+PACKAGE_VERSION = @PACKAGE_VERSION@
+
+CC              = @CC@
+CFLAGS          = @CFLAGS@
+CPPFLAGS        = @CPPFLAGS@
+LDFLAGS         = @LDFLAGS@
+LIBS            = @LIBS@
+
+PREFIX          = @PREFIX@
+BINDIR          = @BINDIR@
+MANDIR          = @MANDIR@
+DOCDIR          = @DOCDIR@
+DESTDIR         =
+
+INSTALL         = install
+RM              = rm -f
+RM_RF           = rm -rf
+MKDIR_P         = mkdir -p
+TAR             = tar
+SED             = sed
+
+TARGET          = bin/$(PACKAGE_NAME)
+SRCS            = src/main.c \
+                  src/sysfs_util.c \
+                  src/typec.c \
+                  src/power.c \
+                  src/devnodes.c \
+                  src/usb_desc.c \
+                  src/usb_bus.c \
+                  src/usb4.c \
+                  src/tree.c \
+                  src/hotplug.c \
+                  src/priv.c \
+                  src/export.c \
+                  src/usb_ids.c \
+                  src/theme.c \
+                  src/ui_details.c \
+                  src/ui.c
+OBJS            = $(SRCS:.c=.o)
+HEADERS         = src/config.h \
+                  src/version.h \
+                  src/usbrep.h \
+                  src/sysfs_util.h \
+                  src/devnodes.h \
+                  src/usb_desc.h \
+                  src/hotplug.h \
+                  src/priv.h \
+                  src/export.h \
+                  src/usb_ids.h \
+                  src/theme.h \
+                  src/ui_details.h \
+                  src/ui.h
+
+MANPAGE         = doc/$(PACKAGE_NAME).1
+
+DIST_NAME       = $(PACKAGE_NAME)-$(PACKAGE_VERSION)
+DIST_TARBALL    = dst/$(DIST_NAME).tar.gz
+
+DEB_ARCH       := $(shell dpkg --print-architecture 2>/dev/null || uname -m)
+DEB_PKG         = dst/$(PACKAGE_NAME)_$(PACKAGE_VERSION)-1_$(DEB_ARCH).deb
+DEB_STAGE       = dst/.deb-stage
+
+RPM_STAGE       = dst/.rpm-stage
+RPM_SPEC        = dst/$(PACKAGE_NAME).spec
+
+ARCH_DIR        = dst/arch
+ALPINE_DIR      = dst/alpine
+
+.PHONY: all install uninstall clean distclean dist deb rpm arch alpine packages
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	@$(MKDIR_P) bin
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
+
+src/%.o: src/%.c $(HEADERS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+install: all
+	$(MKDIR_P) $(DESTDIR)$(BINDIR)
+	$(INSTALL) -m 0755 $(TARGET) $(DESTDIR)$(BINDIR)/$(PACKAGE_NAME)
+	$(MKDIR_P) $(DESTDIR)$(MANDIR)/man1
+	$(INSTALL) -m 0644 $(MANPAGE) $(DESTDIR)$(MANDIR)/man1/$(PACKAGE_NAME).1
+
+uninstall:
+	$(RM) $(DESTDIR)$(BINDIR)/$(PACKAGE_NAME)
+	$(RM) $(DESTDIR)$(MANDIR)/man1/$(PACKAGE_NAME).1
+
+clean:
+	$(RM) $(OBJS) $(TARGET)
+	$(RM_RF) $(DEB_STAGE) $(RPM_STAGE)
+
+distclean: clean
+	$(RM) Makefile src/config.h config.log
+	$(RM_RF) dst/*
+
+dist:
+	@$(MKDIR_P) dst
+	$(TAR) --transform="s,^,$(DIST_NAME)/," -czf $(DIST_TARBALL) \
+		configure Makefile.in LICENSE README.md CHANGELOG.md PROJECT.md \
+		.gitignore $(MANPAGE) src/config.h.in src/version.h $(SRCS) \
+		src/usbrep.h src/sysfs_util.h src/devnodes.h src/usb_desc.h \
+		src/hotplug.h src/priv.h src/export.h src/usb_ids.h \
+		src/theme.h src/ui_details.h src/ui.h \
+		pck/deb/control.in \
+		pck/rpm/usbrep.spec.in \
+		pck/arch/PKGBUILD.in \
+		pck/alpine/APKBUILD.in
+	@echo "Created $(DIST_TARBALL)"
+
+# Debian / Ubuntu (.deb)
+deb: all
+	@command -v dpkg-deb >/dev/null 2>&1 || { \
+		echo "error: dpkg-deb is required to build .deb packages" >&2; \
+		exit 1; \
+	}
+	@$(RM_RF) $(DEB_STAGE)
+	@$(MKDIR_P) $(DEB_STAGE)/DEBIAN dst
+	$(MAKE) install DESTDIR=$(CURDIR)/$(DEB_STAGE) \
+		PREFIX=/usr BINDIR=/usr/bin MANDIR=/usr/share/man \
+		DOCDIR=/usr/share/doc/$(PACKAGE_NAME)
+	$(SED) \
+		-e "s|@PKG_NAME@|$(PACKAGE_NAME)|g" \
+		-e "s|@PKG_VERSION@|$(PACKAGE_VERSION)|g" \
+		-e "s|@DEB_ARCH@|$(DEB_ARCH)|g" \
+		pck/deb/control.in > $(DEB_STAGE)/DEBIAN/control
+	dpkg-deb --root-owner-group --build $(DEB_STAGE) $(DEB_PKG)
+	@$(RM_RF) $(DEB_STAGE)
+	@echo "Created $(DEB_PKG)"
+
+# Red Hat / Fedora / Rocky / RHEL (.rpm + .spec)
+rpm: dist
+	@$(MKDIR_P) dst
+	$(SED) \
+		-e "s|@PKG_NAME@|$(PACKAGE_NAME)|g" \
+		-e "s|@PKG_VERSION@|$(PACKAGE_VERSION)|g" \
+		pck/rpm/usbrep.spec.in > $(RPM_SPEC)
+	@if command -v rpmbuild >/dev/null 2>&1; then \
+		$(RM_RF) $(RPM_STAGE); \
+		$(MKDIR_P) $(RPM_STAGE)/SOURCES $(RPM_STAGE)/SPECS \
+			$(RPM_STAGE)/BUILD $(RPM_STAGE)/RPMS $(RPM_STAGE)/SRPMS; \
+		cp $(DIST_TARBALL) $(RPM_STAGE)/SOURCES/; \
+		cp $(RPM_SPEC) $(RPM_STAGE)/SPECS/; \
+		rpmbuild --define "_topdir $(CURDIR)/$(RPM_STAGE)" \
+			-ba $(RPM_STAGE)/SPECS/$(PACKAGE_NAME).spec; \
+		find $(RPM_STAGE)/RPMS $(RPM_STAGE)/SRPMS -name "*.rpm" \
+			-exec cp {} dst/ \;; \
+		$(RM_RF) $(RPM_STAGE); \
+		echo "RPM package(s) placed in dst/"; \
+	else \
+		echo "Created $(RPM_SPEC) (install rpmbuild to compile .rpm)"; \
+	fi
+
+# Arch Linux / Manjaro (PKGBUILD + optional makepkg)
+arch: dist
+	@$(MKDIR_P) $(ARCH_DIR)
+	@cp $(DIST_TARBALL) $(ARCH_DIR)/
+	@SHA256=$$(sha256sum $(DIST_TARBALL) | awk '{print $$1}'); \
+	$(SED) \
+		-e "s|@PKG_NAME@|$(PACKAGE_NAME)|g" \
+		-e "s|@PKG_VERSION@|$(PACKAGE_VERSION)|g" \
+		-e "s|@TARBALL_SHA256@|$${SHA256}|g" \
+		pck/arch/PKGBUILD.in > $(ARCH_DIR)/PKGBUILD
+	@if command -v makepkg >/dev/null 2>&1; then \
+		(cd $(ARCH_DIR) && makepkg -f) && \
+		cp $(ARCH_DIR)/*.pkg.tar.* dst/ 2>/dev/null || true; \
+	else \
+		echo "Created $(ARCH_DIR)/PKGBUILD (run makepkg on Arch Linux)"; \
+	fi
+
+# Alpine Linux (APKBUILD)
+alpine: dist
+	@$(MKDIR_P) $(ALPINE_DIR)
+	@cp $(DIST_TARBALL) $(ALPINE_DIR)/
+	@SHA512=$$(sha512sum $(DIST_TARBALL) | awk '{print $$1}'); \
+	$(SED) \
+		-e "s|@PKG_NAME@|$(PACKAGE_NAME)|g" \
+		-e "s|@PKG_VERSION@|$(PACKAGE_VERSION)|g" \
+		-e "s|@TARBALL_SHA512@|$${SHA512}|g" \
+		pck/alpine/APKBUILD.in > $(ALPINE_DIR)/APKBUILD
+	@echo "Created $(ALPINE_DIR)/APKBUILD (run abuild on Alpine Linux)"
+
+# Build source tarball, native packages, and cross-distro recipes into dst/
+packages: dist deb rpm arch alpine
+	@echo "Packaging complete. Artifacts in dst/:"
+	@ls -la dst/

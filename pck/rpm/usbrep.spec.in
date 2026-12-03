@@ -1,0 +1,38 @@
+Name:           @PKG_NAME@
+Version:        @PKG_VERSION@
+Release:        1%{?dist}
+Summary:        Interactive Linux USB, USB-C, Power Delivery, and cable reporter
+License:        MIT
+Source0:        %{name}-%{version}.tar.gz
+
+BuildRequires:  gcc
+BuildRequires:  make
+BuildRequires:  pkgconfig(ncursesw)
+Requires:       ncurses-libs
+Recommends:     hwdata
+
+%description
+usbrep is an interactive wide-UTF-8 ncursesw utility for Linux that inspects
+attached USB devices, hubs, USB Type-C ports, Power Delivery profiles (PDOs),
+USB-C E-Marker cable chips, live voltage/current/power telemetry, and USB4 /
+Thunderbolt routers and retimers directly from Linux sysfs.
+
+%prep
+%autosetup
+
+%build
+./configure --prefix=%{_prefix} --bindir=%{_bindir} \
+            --mandir=%{_mandir} --docdir=%{_pkgdocdir}
+%make_build all
+
+%install
+%make_install
+
+%files
+%{_bindir}/@PKG_NAME@
+%{_mandir}/man1/@PKG_NAME@.1*
+%license LICENSE
+
+%changelog
+* Thu Dec 03 2026 Täpp Anders Sikvall <anders@sikvall.se> - @PKG_VERSION@-1
+- Initial RPM package for usbrep
