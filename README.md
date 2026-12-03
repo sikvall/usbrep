@@ -3,10 +3,10 @@
 For Linux based operating systems.
 
 # Structure
-src - source code
-bin - compiled binaries
-dst - distribution files
-doc - documentation files
+* src - source code
+* bin - compiled binaries
+* dst - distribution files
+* doc - documentation files
 
 README.md 
 Contains the latest info about the procject
