@@ -259,12 +259,14 @@ const char *usbrep_node_type_str(enum usbrep_node_type type)
 		return "USB Power Delivery Profile (PDO)";
 	case USBREP_NODE_TYPEC_ALTMODE:
 		return "USB-C Alternate Mode";
+	case USBREP_NODE_USB4_DOMAIN:
+		return "USB4 / Thunderbolt Domain";
 	case USBREP_NODE_USB4_ROUTER:
 		return "USB4 / Thunderbolt Router";
 	case USBREP_NODE_USB4_RETIMER:
 		return "USB4 / Thunderbolt Retimer";
 	case USBREP_NODE_POWER_SUPPLY:
-		return "USB / System Power Supply";
+		return "Power Supply";
 	case USBREP_NODE_EXTCON:
 		return "Extcon Cable / Charger Detector";
 	}

@@ -62,7 +62,7 @@ int usbrep_tree_scan(struct usbrep_tree *tree)
 	scan_usb4_group(tree, usb4_group);
 	if (tree->nr_usb4_devices > 0) {
 		snprintf(usb4_group->label, sizeof(usb4_group->label),
-			 "USB4 / Thunderbolt (%zu routers/retimers)",
+			 "USB4 / Thunderbolt (%zu domains/routers)",
 			 tree->nr_usb4_devices);
 		if (node_add_child(root, usb4_group) != 0)
 			goto err_free;
@@ -186,10 +186,32 @@ static int merge_children(struct usbrep_node *dst, struct usbrep_node *src,
 			continue;
 		}
 
-		dc->type = sc->type;
-		memcpy(dc->label, sc->label, sizeof(dc->label));
-		memcpy(dc->sysfs_path, sc->sysfs_path, sizeof(dc->sysfs_path));
-		dc->data = sc->data;
+		{
+			enum usbrep_node_type old_type = dc->type;
+			struct usbrep_power_hist hist;
+			bool keep_hist = false;
+
+			if (old_type == USBREP_NODE_TYPEC_PORT &&
+			    sc->type == USBREP_NODE_TYPEC_PORT) {
+				hist = dc->data.typec_port.hist;
+				keep_hist = true;
+			} else if (old_type == USBREP_NODE_POWER_SUPPLY &&
+				   sc->type == USBREP_NODE_POWER_SUPPLY) {
+				hist = dc->data.psy.hist;
+				keep_hist = true;
+			}
+
+			dc->type = sc->type;
+			memcpy(dc->label, sc->label, sizeof(dc->label));
+			memcpy(dc->sysfs_path, sc->sysfs_path,
+			       sizeof(dc->sysfs_path));
+			dc->data = sc->data;
+			if (keep_hist &&
+			    dc->type == USBREP_NODE_TYPEC_PORT)
+				dc->data.typec_port.hist = hist;
+			else if (keep_hist)
+				dc->data.psy.hist = hist;
+		}
 
 		if (dc->state == USBREP_STATE_DISCONNECTED) {
 			dc->state = USBREP_STATE_NEW;
@@ -262,4 +284,33 @@ bool usbrep_tree_expire_new(struct usbrep_tree *tree, time_t now)
 		return false;
 
 	return expire_node_recursive(tree->root, now);
+}
+
+static struct usbrep_node *find_id_recursive(struct usbrep_node *node,
+					     const char *id)
+{
+	size_t i;
+	struct usbrep_node *found;
+
+	if (!node || !id)
+		return NULL;
+	if (strcmp(node->id, id) == 0)
+		return node;
+
+	for (i = 0; i < node->nr_children; i++) {
+		found = find_id_recursive(node->children[i], id);
+		if (found)
+			return found;
+	}
+
+	return NULL;
+}
+
+struct usbrep_node *usbrep_tree_find_id(struct usbrep_tree *tree,
+					const char *id)
+{
+	if (!tree || !tree->root || !id || !id[0])
+		return NULL;
+
+	return find_id_recursive(tree->root, id);
 }

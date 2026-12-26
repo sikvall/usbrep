@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 struct detail_ctx {
 	WINDOW *win;
@@ -120,6 +121,12 @@ static void draw_usb_details(struct detail_ctx *ctx,
 		detail_kv(ctx, "Interfaces:", "%d", u->num_interfaces);
 	if (u->driver[0])
 		detail_kv(ctx, "Driver:", "%s", u->driver);
+	if (u->associations[0])
+		detail_kv(ctx, "Associations:", "%s", u->associations);
+	if (u->bos_summary[0]) {
+		detail_section(ctx, "BOS Capabilities");
+		detail_kv(ctx, "Decoded BOS:", "%s", u->bos_summary);
+	}
 
 	detail_section(ctx, "Power & Uptime");
 	if (u->max_power[0])
@@ -163,6 +170,8 @@ static void draw_iface_details(struct detail_ctx *ctx,
 		detail_kv(ctx, "Description:", "%s", ifp->description);
 	if (ifp->dev_nodes[0])
 		detail_kv(ctx, "OS Devices:", "%s", ifp->dev_nodes);
+	if (ifp->class_detail[0])
+		detail_kv(ctx, "Class Detail:", "%s", ifp->class_detail);
 
 	if (ifp->nr_endpoints > 0) {
 		detail_section(ctx, "Parsed Endpoints");
@@ -252,6 +261,20 @@ static void draw_typec_port_details(struct detail_ctx *ctx,
 			detail_kv(ctx, "Live V / A / W:",
 				  "Not reported by EC (0V / 0A)");
 		}
+		if (p->hist.nr > 0) {
+			char spark[USBREP_STR_DESC];
+			double min_w = 0.0;
+			double max_w = 0.0;
+
+			usbrep_power_hist_sparkline(&p->hist, spark,
+						    sizeof(spark));
+			detail_kv(ctx, "Power 60s:", "%s", spark);
+			if (usbrep_power_hist_watts_range(&p->hist, &min_w,
+							  &max_w))
+				detail_kv(ctx, "Power Range:",
+					  "%.2f W .. %.2f W (%u samples)",
+					  min_w, max_w, p->hist.nr);
+		}
 		detail_kv(ctx, "Supply Source:", "%s", p->psy_name);
 		if (p->debug_note[0])
 			detail_kv(ctx, "Debugfs Probe:", "%s", p->debug_note);
@@ -261,8 +284,10 @@ static void draw_typec_port_details(struct detail_ctx *ctx,
 static void draw_psy_details(struct detail_ctx *ctx,
 			     const struct usbrep_psy_info *p)
 {
-	detail_section(ctx, p->is_battery ?
-		       "System Battery" : "USB Power Supply");
+	detail_section(ctx, p->is_battery ? "System Battery" :
+		       (strcmp(p->psy_type, "Mains") == 0 ||
+			strcmp(p->psy_type, "UPS") == 0) ?
+		       "AC / Mains Supply" : "USB Power Supply");
 	detail_kv(ctx, "Protocol:", "%s", p->protocol);
 	detail_kv(ctx, "Status:", "%s (%s)",
 		  p->status[0] ? p->status : "Unknown",
@@ -317,6 +342,19 @@ static void draw_psy_details(struct detail_ctx *ctx,
 	if (p->temp_decideg_c > -9000)
 		detail_kv(ctx, "Temperature:", "%.1f C",
 			  p->temp_decideg_c / 10.0);
+
+	if (p->hist.nr > 0) {
+		char spark[USBREP_STR_DESC];
+		double min_w = 0.0;
+		double max_w = 0.0;
+
+		usbrep_power_hist_sparkline(&p->hist, spark, sizeof(spark));
+		detail_kv(ctx, "Power 60s:", "%s", spark);
+		if (usbrep_power_hist_watts_range(&p->hist, &min_w, &max_w))
+			detail_kv(ctx, "Power Range:",
+				  "%.2f W .. %.2f W (%u samples)",
+				  min_w, max_w, p->hist.nr);
+	}
 }
 
 static void draw_extcon_details(struct detail_ctx *ctx,
@@ -338,6 +376,8 @@ static void draw_pdo_details(struct detail_ctx *ctx,
 	if (p->voltage_mv > 0)
 		detail_kv(ctx, "Voltage:", "%.2f V (%d mV)",
 			  p->voltage_mv / 1000.0, p->voltage_mv);
+	else if (p->max_voltage_mv == 0)
+		detail_kv(ctx, "Voltage:", "Not reported by firmware");
 	if (p->max_voltage_mv > 0)
 		detail_kv(ctx, "Voltage Range:", "%.2f V - %.2f V",
 			  p->min_voltage_mv / 1000.0,
@@ -423,8 +463,25 @@ static void draw_cable_details(struct detail_ctx *ctx,
 }
 
 static void draw_usb4_details(struct detail_ctx *ctx,
-			      const struct usbrep_usb4_info *u)
+			      const struct usbrep_node *node)
 {
+	const struct usbrep_usb4_info *u = &node->data.usb4;
+
+	if (node->type == USBREP_NODE_USB4_DOMAIN) {
+		detail_section(ctx, "USB4 / Thunderbolt Domain");
+		detail_kv(ctx, "Security:", "%s",
+			  u->security[0] ? u->security : "unknown");
+		detail_kv(ctx, "IOMMU DMA:", "%s",
+			  u->iommu_dma_protection > 0 ? "protected" :
+			  (u->iommu_dma_protection == 0 ? "unprotected" :
+			   "not reported"));
+		if (u->deauthorization >= 0)
+			detail_kv(ctx, "Deauthorization:", "%s",
+				  u->deauthorization ? "supported" :
+				  "not supported");
+		return;
+	}
+
 	detail_section(ctx, "USB4 / Thunderbolt Identity");
 	detail_kv(ctx, "Vendor:Device:", "%04x:%04x",
 		  u->vendor_id, u->device_id);
@@ -568,9 +625,10 @@ int usbrep_ui_draw_details(WINDOW *win, const struct usbrep_node *node,
 	case USBREP_NODE_TYPEC_ALTMODE:
 		draw_altmode_details(&ctx, &node->data.altmode);
 		break;
+	case USBREP_NODE_USB4_DOMAIN:
 	case USBREP_NODE_USB4_ROUTER:
 	case USBREP_NODE_USB4_RETIMER:
-		draw_usb4_details(&ctx, &node->data.usb4);
+		draw_usb4_details(&ctx, node);
 		break;
 	case USBREP_NODE_POWER_SUPPLY:
 		draw_psy_details(&ctx, &node->data.psy);

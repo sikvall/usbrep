@@ -20,12 +20,4 @@
  */
 int usbrep_ui_run(struct usbrep_tree *tree);
 
-/**
- * usbrep_tree_dump - Print a plain-text UTF-8 tree summary to stdout
- * @tree: Initialized USB/Type-C topology tree
- *
- * Useful for non-interactive inspection, scripting, or quick diagnostics.
- */
-void usbrep_tree_dump(const struct usbrep_tree *tree);
-
 #endif /* USBREP_UI_H */

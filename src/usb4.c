@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool is_usb4_child_name(const char *parent_id, const char *name)
@@ -53,6 +54,8 @@ static struct usbrep_node *scan_usb4_dir(struct usbrep_tree *tree,
 	node->expanded = !is_retimer;
 	info = &node->data.usb4;
 	info->authorized = -1;
+	info->iommu_dma_protection = -1;
+	info->deauthorization = -1;
 
 	if (sysfs_read_hex32(dev_dir, "vendor", &hex))
 		info->vendor_id = (uint16_t)hex;
@@ -124,28 +127,169 @@ static struct usbrep_node *scan_usb4_dir(struct usbrep_tree *tree,
 	return node;
 }
 
+static bool is_usb4_domain_name(const char *name)
+{
+	size_t i;
+
+	if (strncmp(name, "domain", 6) != 0 || !name[6])
+		return false;
+	for (i = 6; name[i]; i++) {
+		if (!isdigit((unsigned char)name[i]))
+			return false;
+	}
+	return true;
+}
+
+static bool is_usb4_host_router_name(const char *name)
+{
+	size_t nlen = strlen(name);
+
+	if (nlen < 3 || strcmp(name + nlen - 2, "-0") != 0)
+		return false;
+	if (!isdigit((unsigned char)name[0]))
+		return false;
+	if (strchr(name, ':') != NULL)
+		return false;
+	return true;
+}
+
+static bool group_has_child_id(const struct usbrep_node *group, const char *id)
+{
+	size_t i;
+
+	for (i = 0; i < group->nr_children; i++) {
+		if (strcmp(group->children[i]->id, id) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool parse_usb4_index(const char *s, unsigned long *idx, const char *tail)
+{
+	char *end = NULL;
+	unsigned long val;
+
+	if (!s || !s[0])
+		return false;
+	val = strtoul(s, &end, 10);
+	if (end == s)
+		return false;
+	if (tail) {
+		if (strcmp(end, tail) != 0)
+			return false;
+	} else if (*end != '\0') {
+		return false;
+	}
+	*idx = val;
+	return true;
+}
+
+static struct usbrep_node *scan_usb4_domain(struct usbrep_tree *tree,
+					    const char *domain_id,
+					    const char *domain_dir)
+{
+	struct usbrep_node *node;
+	struct usbrep_usb4_info *info;
+	char router_id[USBREP_STR_SHORT];
+	char router_dir[USBREP_PATH_MAX];
+	struct usbrep_node *router;
+	unsigned long domain_idx = 0;
+
+	node = node_create(USBREP_NODE_USB4_DOMAIN, domain_id, domain_dir);
+	if (!node)
+		return NULL;
+
+	node->expanded = true;
+	info = &node->data.usb4;
+	info->authorized = -1;
+	info->iommu_dma_protection = -1;
+	info->deauthorization = -1;
+
+	sysfs_read_str(domain_dir, "security",
+		       info->security, sizeof(info->security));
+	sysfs_read_int(domain_dir, "iommu_dma_protection",
+		       &info->iommu_dma_protection);
+	sysfs_read_int(domain_dir, "deauthorization",
+		       &info->deauthorization);
+
+	snprintf(node->label, sizeof(node->label),
+		 "%.16s  [security %.16s | IOMMU DMA %s]",
+		 domain_id,
+		 info->security[0] ? info->security : "unknown",
+		 info->iommu_dma_protection > 0 ? "on" :
+		 (info->iommu_dma_protection == 0 ? "off" : "n/a"));
+
+	tree->nr_usb4_devices++;
+
+	if (parse_usb4_index(domain_id + 6, &domain_idx, NULL)) {
+		snprintf(router_id, sizeof(router_id), "%lu-0", domain_idx);
+		if (snprintf(router_dir, sizeof(router_dir), "%s/%s",
+			     domain_dir, router_id) < (int)sizeof(router_dir) &&
+		    sysfs_is_dir(router_dir)) {
+			router = scan_usb4_dir(tree, router_id, router_dir,
+					       false);
+			if (router && node_add_child(node, router) != 0)
+				node_free_recursive(router);
+		} else if (snprintf(router_dir, sizeof(router_dir), "%s/%s",
+				    SYSFS_USB4_ROOT, router_id) <
+			   (int)sizeof(router_dir) &&
+			   sysfs_is_dir(router_dir)) {
+			router = scan_usb4_dir(tree, router_id, router_dir,
+					       false);
+			if (router && node_add_child(node, router) != 0)
+				node_free_recursive(router);
+		}
+	}
+
+	return node;
+}
+
 void scan_usb4_group(struct usbrep_tree *tree, struct usbrep_node *group)
 {
 	DIR *dir;
 	struct dirent *ent;
+	bool have_domain = false;
 
 	dir = opendir(SYSFS_USB4_ROOT);
 	if (!dir)
 		return;
 
 	while ((ent = readdir(dir)) != NULL) {
+		char domain_dir[USBREP_PATH_MAX];
+		struct usbrep_node *domain;
+
+		if (!is_usb4_domain_name(ent->d_name))
+			continue;
+		if (snprintf(domain_dir, sizeof(domain_dir), "%s/%s",
+			     SYSFS_USB4_ROOT,
+			     ent->d_name) >= (int)sizeof(domain_dir))
+			continue;
+		if (!sysfs_is_dir(domain_dir))
+			continue;
+
+		domain = scan_usb4_domain(tree, ent->d_name, domain_dir);
+		if (domain && node_add_child(group, domain) == 0)
+			have_domain = true;
+		else if (domain)
+			node_free_recursive(domain);
+	}
+
+	rewinddir(dir);
+	while ((ent = readdir(dir)) != NULL) {
 		char router_dir[USBREP_PATH_MAX];
-		size_t nlen = strlen(ent->d_name);
+		char domain_id[USBREP_STR_SHORT];
 		struct usbrep_node *router;
+		unsigned long domain_idx = 0;
 
-		/* Match host routers: "<domain>-0" */
-		if (nlen < 3 || strcmp(ent->d_name + nlen - 2, "-0") != 0)
+		if (!is_usb4_host_router_name(ent->d_name))
 			continue;
-		if (!isdigit((unsigned char)ent->d_name[0]))
-			continue;
-		if (strchr(ent->d_name, ':') != NULL)
-			continue;
-
+		if (have_domain &&
+		    parse_usb4_index(ent->d_name, &domain_idx, "-0")) {
+			snprintf(domain_id, sizeof(domain_id),
+				 "domain%lu", domain_idx);
+			if (group_has_child_id(group, domain_id))
+				continue;
+		}
 		if (snprintf(router_dir, sizeof(router_dir), "%s/%s",
 			     SYSFS_USB4_ROOT,
 			     ent->d_name) >= (int)sizeof(router_dir))

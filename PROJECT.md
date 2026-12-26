@@ -40,6 +40,7 @@ All C11 code follows the [Linux kernel coding style](https://www.kernel.org/doc/
 ## Directory Structure
 
 - `src/` — C11 source and header files
+- `tests/` — Parser unit tests (`make check`)
 - `bin/` — Compiled binaries (`usbrep`)
 - `dst/` — Distribution artifacts / release tarballs
 - `doc/` — Documentation and man pages
@@ -61,7 +62,7 @@ Instead of requiring `libusb` or `libudev`, `usbrep` reads Linux kernel interfac
    - Vendor ID, Product ID, BCD device revision, manufacturer/product/serial strings
    - Bound kernel drivers per interface and device node paths
    - Power budget (`bMaxPower`), runtime power management status (`active`/`suspended`, autosuspend delay, active/suspended durations)
-   - Cached raw binary `descriptors` file: parsed in C11 for Device, Configuration, Interface, Endpoint, HID, CDC, Audio, and BOS/SuperSpeed/USB2-Extension descriptors without needing to open `/dev/bus/usb/*`
+   - Cached raw binary `descriptors` and `bos_descriptors` files: parsed in C11 for Device, Configuration, Interface, Endpoint, IAD, HID, CDC, Audio, UVC, and BOS/SuperSpeed/USB2-Extension descriptors without needing to open `/dev/bus/usb/*`
 
 2. **USB-C Ports, Power Delivery & Cables (`/sys/class/typec/`)**
    - Port capabilities: data role (`host`/`device`), power role (`source`/`sink`), preferred role, orientation, USB-C current/PD revision
@@ -91,9 +92,10 @@ A lightweight, GNU-compatible build system without Autotools:
   - Detects `gcc`, C11 support, `pkg-config`, and `ncursesw` headers/libs
   - Generates `Makefile` (from `Makefile.in`) and `src/config.h`
 - `make all`: builds `bin/usbrep`
-- `make install` / `make uninstall`: installs/removes binary and man page (`doc/usbrep.1`), respecting `DESTDIR`
+- `make install` / `make uninstall`: installs/removes binary, man page (`doc/usbrep.1`), and docs (`LICENSE`, `README.md`, `CHANGELOG.md`), respecting `DESTDIR`
 - `make clean` / `make distclean`: removes build outputs / generated config and `dst/*`
 - `make dist` / `deb` / `rpm` / `arch` / `alpine` / `packages`: builds source tarball, native `.deb`/`.rpm` packages, and cross-distro recipes into `dst/`
+- `make manuals` / `bindist` / `release`: renders manuals, builds a portable stripped binary tarball, and produces a full release with checksums plus every native package the host can build
 - `src/version.h`: single source of truth for name, version, build date, author, and license (parsed directly by `./configure`)
 
 ---
@@ -116,16 +118,17 @@ A lightweight, GNU-compatible build system without Autotools:
 
 ---
 
-## Current Project Status (`v0.1.0` — 2026-12-03)
+## Current Project Status (`v1.0.0` — 2026-12-26)
 
 All five initial milestones are **implemented, verified, and packaged**:
 
-- **Build & Packaging**: `./configure && make all && make packages` passes with **0 compiler warnings** (`-std=c11 -Wall -Wextra -Wpedantic`), **0 Linux kernel coding-style issues**, and **0 man-page warnings** (`doc/usbrep.1`). Verified `.deb` package, source tarball, RPM `.spec`, Arch `PKGBUILD`, and Alpine `APKBUILD` in `dst/`.
+- **Build & Packaging**: `./configure && make all && make release` passes with **0 compiler warnings** (`-std=c11 -Wall -Wextra -Wpedantic`), **0 Linux kernel coding-style issues**, and **0 man-page warnings** (`doc/usbrep.1`). A full release writes the stripped binary bundle, manuals, source tarball, `.deb`, packaging recipes, and `SHA256SUMS` into `dst/`, plus any other native packages the host toolchain can build.
 - **Modular Source Layout (`src/`)**:
   - Core & Entry: `version.h`, `config.h.in`, `usbrep.h`, `main.c`, `tree.c`
-  - Sysfs & Telemetry: `sysfs_util.c/h`, `typec.c`, `power.c`, `usb_bus.c`, `usb_desc.c/h`, `devnodes.c/h`, `usb4.c`, `usb_ids.c/h`
+  - Sysfs & Telemetry: `sysfs_util.c/h`, `typec.c/h`, `power.c`, `usb_bus.c`, `usb_desc.c/h`, `devnodes.c/h`, `usb4.c`, `usb_ids.c/h`
   - Hotplug, Privileges & Export: `hotplug.c/h`, `priv.c/h`, `export.c/h`
-  - Interactive TUI: `theme.c/h` (UEI palette), `ui_details.c/h` (scrollable Details), `ui.c/h` (flicker-free `wnoutrefresh`/`doupdate`, live search `/`, export `e`, probe `p`)
+  - Interactive TUI: `theme.c/h` (UEI palette), `ui_details.c/h` (scrollable Details and ~60s power sparkline), `ui.c/h` (flicker-free `wnoutrefresh`/`doupdate`, live search `/`, help `?`, export `e`/`J`, probe `p`)
+  - Tests: `tests/test_parsers.c` (`make check`)
 
 ### Completed Milestones
 
@@ -136,13 +139,18 @@ All five initial milestones are **implemented, verified, and packaged**:
 - [x] **Milestone 3 — Binary USB Descriptor & Endpoint Parser**
   - Parses cached sysfs `descriptors` (`bcdDevice`, Self/Bus-Powered, Remote Wakeup, and per-interface endpoint addresses, transfer types, max packet sizes, and polling intervals).
 - [x] **Milestone 4 — USB-C, Power Delivery, E-Marker Cables, Live Telemetry & USB4**
-  - Full `/sys/class/typec/` and `/sys/class/usb_power_delivery/` PDOs, full E-Marker VDO1/VDO2 cable chip decoding, Partner & DisplayPort AltMode VDO decoding, Type-C↔USB device cross-linking, universal `/sys/class/power_supply/` + `hwmon` + `BAT*` + `extcon` 1-second live signed V/A/W telemetry, and `/sys/bus/thunderbolt/devices/` USB4/Thunderbolt routers & retimers.
+  - Full `/sys/class/typec/` and `/sys/class/usb_power_delivery/` PDOs, full E-Marker VDO1/VDO2 cable chip decoding, Partner & DisplayPort AltMode VDO decoding, Type-C↔USB device cross-linking, universal `/sys/class/power_supply/` + `hwmon` + AC/Mains + `BAT*` + `extcon` 1-second live signed V/A/W telemetry with ~60s history, and `/sys/bus/thunderbolt/devices/` USB4/Thunderbolt domains, routers, and retimers. CLI `--watch`, `--device`, and `--port` cover live and selected-node dumps.
 - [x] **Milestone 5 — Live Netlink Hotplug, UEI TUI & Report Export**
   - `NETLINK_KOBJECT_UEVENT` live updates with 30-second Coral Pink `[NEW]` highlights and greyed-out retained `[unplugged]` nodes, flicker-free UEI TUI, scrollable Details (`Tab`/`[`/`]`), live search (`/`), report export (`e`), and restrictive on-demand `sudo` debugfs probe (`p`).
 
-### Future Ideas (Post-`v0.1.0`)
+### Completed after `v0.1.0`
 
-- [ ] JSON / structured report export option alongside plain-text reports
+- [x] Type-C ↔ USB device mapping via hub-port `device` symlinks (`usbN-portM` / `usbN_portM`)
+- [x] Honest PDO labels when firmware reports current without voltage
+- [x] JSON / structured report export alongside plain-text reports (`--json`, `--export`, `--export-json`)
+- [x] Deeper BOS / SuperSpeedPlus / HID / UVC / Audio / CDC class-specific binary descriptor decoding
+- [x] Automated unit test suite for binary descriptor, PDO, and E-Marker VDO decoders (`make check`)
+
+### Future Ideas
+
 - [ ] Optional inline USB-C PD/QC hardware meter support (e.g., Power-Z KM003C, FNIRSI FNB48/FNB58) for 10–100 Hz live V/A/W and D+/D- QC voltage inspection
-- [ ] Deeper BOS / SuperSpeedPlus / HID / UVC / Audio class-specific binary descriptor decoding
-- [ ] Automated unit test suite for binary descriptor & E-Marker VDO decoders

@@ -7,17 +7,25 @@
  */
 
 #include "sysfs_util.h"
+#include "typec.h"
 #include "usb_ids.h"
 
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-static const char *svid_name(const char *svid)
+const char *usbrep_svid_name(const char *svid)
 {
+	static char vendor[USBREP_STR_MED];
+	char product[USBREP_STR_MED];
+	unsigned int vid = 0;
+
+	if (!svid || !svid[0])
+		return NULL;
 	if (strcasecmp(svid, "ff01") == 0)
 		return "DisplayPort";
 	if (strcasecmp(svid, "8087") == 0)
@@ -26,14 +34,21 @@ static const char *svid_name(const char *svid)
 		return "Cypress";
 	if (strcasecmp(svid, "1e4e") == 0)
 		return "USB-IF";
-	return NULL;
+
+	vid = (unsigned int)strtoul(svid, NULL, 16);
+	if (vid == 0 || vid > 0xffffu)
+		return NULL;
+
+	usb_ids_lookup((uint16_t)vid, 0, vendor, sizeof(vendor),
+		       product, sizeof(product));
+	return vendor[0] ? vendor : NULL;
 }
 
 /* --------------------------------------------------------------------------
  * USB-PD E-Marker Cable VDO decoding (USB PD 3.0 / 3.1)
  * -------------------------------------------------------------------------- */
 
-static void decode_cable_vdo(struct usbrep_cable_info *c)
+void usbrep_decode_cable_vdo(struct usbrep_cable_info *c)
 {
 	unsigned int prod_type;
 	unsigned int term_type;
@@ -300,7 +315,7 @@ static void scan_altmodes(struct usbrep_node *parent, const char *dir_path,
 			       sizeof(info->description));
 
 		if (!info->description[0]) {
-			known = svid_name(info->svid);
+			known = usbrep_svid_name(info->svid);
 			if (known)
 				snprintf(info->description,
 					 sizeof(info->description),
@@ -376,7 +391,7 @@ static void scan_typec_cable(struct usbrep_tree *tree,
 			   &info->id_header, &info->cert_stat,
 			   &info->product_vdo, &info->vdo1,
 			   &info->vdo2, &info->vdo3);
-	decode_cable_vdo(info);
+	usbrep_decode_cable_vdo(info);
 
 	snprintf(cable->label, sizeof(cable->label),
 		 "Cable (%.16s%s%.16s%s%.48s%s%.12s)",
@@ -481,34 +496,13 @@ static void scan_pd_dir(struct usbrep_node *parent, const char *cap_dir,
 		if (p->power_mw == 0) {
 			int v = p->voltage_mv ? p->voltage_mv :
 				p->max_voltage_mv;
-			p->power_mw = (int)(((long)v * p->current_ma) / 1000L);
+
+			if (v > 0 && p->current_ma > 0)
+				p->power_mw = (int)(((long)v * p->current_ma) /
+						    1000L);
 		}
 
-		if (p->voltage_mv > 0) {
-			snprintf(pdo->label, sizeof(pdo->label),
-				 "PD %s: %.1fV @ %.2fA (%.1fW) [%.24s]",
-				 p->direction, p->voltage_mv / 1000.0,
-				 p->current_ma / 1000.0,
-				 p->power_mw / 1000.0, p->pdo_type);
-		} else if (p->max_voltage_mv > 0 && p->current_ma > 0) {
-			snprintf(pdo->label, sizeof(pdo->label),
-				 "PD %s: %.1f-%.1fV @ %.2fA (%.1fW) [%.20s]",
-				 p->direction, p->min_voltage_mv / 1000.0,
-				 p->max_voltage_mv / 1000.0,
-				 p->current_ma / 1000.0,
-				 p->power_mw / 1000.0, p->pdo_type);
-		} else if (p->max_voltage_mv > 0 && p->power_mw > 0) {
-			snprintf(pdo->label, sizeof(pdo->label),
-				 "PD %s: %.1f-%.1fV (%.1fW) [%.24s]",
-				 p->direction, p->min_voltage_mv / 1000.0,
-				 p->max_voltage_mv / 1000.0,
-				 p->power_mw / 1000.0, p->pdo_type);
-		} else {
-			snprintf(pdo->label, sizeof(pdo->label),
-				 "PD %s: %.2fA [%.32s]",
-				 p->direction, p->current_ma / 1000.0,
-				 p->pdo_type);
-		}
+		usbrep_format_pdo_label(p, pdo->label, sizeof(pdo->label));
 
 		if (node_add_child(parent, pdo) != 0)
 			node_free_recursive(pdo);
@@ -743,6 +737,8 @@ static void scan_typec_partner(struct usbrep_node *port_node,
 		       info->supports_pd, sizeof(info->supports_pd));
 	sysfs_read_str(partner_dir, "usb_power_delivery_revision",
 		       info->pd_rev, sizeof(info->pd_rev));
+	if (strcmp(info->pd_rev, "0.0") == 0)
+		info->pd_rev[0] = '\0';
 	sysfs_read_str(partner_dir, "accessory_mode",
 		       info->accessory_mode, sizeof(info->accessory_mode));
 	sysfs_read_str(partner_dir, "usb_mode",
@@ -781,6 +777,102 @@ static void scan_typec_partner(struct usbrep_node *port_node,
 		node_free_recursive(partner);
 }
 
+bool usbrep_is_usb_hub_port_name(const char *name)
+{
+	const char *p;
+	const char *sep;
+
+	if (!name || strncmp(name, "usb", 3) != 0)
+		return false;
+
+	p = name + 3;
+	if (!isdigit((unsigned char)*p))
+		return false;
+	while (isdigit((unsigned char)*p))
+		p++;
+
+	if (*p == '-') {
+		sep = "-port";
+		if (strncmp(p, sep, 5) != 0)
+			return false;
+		p += 5;
+	} else if (*p == '_') {
+		sep = "_port";
+		if (strncmp(p, sep, 5) != 0)
+			return false;
+		p += 5;
+	} else {
+		return false;
+	}
+
+	if (!isdigit((unsigned char)*p))
+		return false;
+	while (isdigit((unsigned char)*p))
+		p++;
+
+	return *p == '\0';
+}
+
+void usbrep_format_pdo_label(const struct usbrep_pdo_info *p,
+			     char *buf, size_t len)
+{
+	if (!p || !buf || len == 0)
+		return;
+
+	if (p->voltage_mv > 0) {
+		snprintf(buf, len, "PD %s: %.1fV @ %.2fA (%.1fW) [%.24s]",
+			 p->direction, p->voltage_mv / 1000.0,
+			 p->current_ma / 1000.0,
+			 p->power_mw / 1000.0, p->pdo_type);
+	} else if (p->max_voltage_mv > 0 && p->current_ma > 0) {
+		snprintf(buf, len,
+			 "PD %s: %.1f-%.1fV @ %.2fA (%.1fW) [%.20s]",
+			 p->direction, p->min_voltage_mv / 1000.0,
+			 p->max_voltage_mv / 1000.0,
+			 p->current_ma / 1000.0,
+			 p->power_mw / 1000.0, p->pdo_type);
+	} else if (p->max_voltage_mv > 0 && p->power_mw > 0) {
+		snprintf(buf, len, "PD %s: %.1f-%.1fV (%.1fW) [%.24s]",
+			 p->direction, p->min_voltage_mv / 1000.0,
+			 p->max_voltage_mv / 1000.0,
+			 p->power_mw / 1000.0, p->pdo_type);
+	} else if (p->current_ma > 0) {
+		snprintf(buf, len, "PD %s: voltage n/a @ %.2fA [%.32s]",
+			 p->direction, p->current_ma / 1000.0, p->pdo_type);
+	} else {
+		snprintf(buf, len, "PD %s: [%s]",
+			 p->direction, p->pdo_type[0] ? p->pdo_type : "unknown");
+	}
+}
+
+static bool resolve_hub_port_usb_device(const char *typec_port_dir,
+					const char *hub_port_name,
+					char *dev_id, size_t dev_id_len,
+					char *dev_dir, size_t dev_dir_len)
+{
+	char link_path[USBREP_PATH_MAX];
+	char resolved[PATH_MAX];
+	char device_id[USBREP_STR_SHORT];
+
+	if (snprintf(link_path, sizeof(link_path), "%s/%s",
+		     typec_port_dir, hub_port_name) >= (int)sizeof(link_path))
+		return false;
+	if (!realpath(link_path, resolved))
+		return false;
+	if (!sysfs_read_link_base(resolved, "device",
+				  device_id, sizeof(device_id)))
+		return false;
+	if (!device_id[0] || strchr(device_id, ':') != NULL)
+		return false;
+
+	snprintf(dev_id, dev_id_len, "%s", device_id);
+	if (snprintf(dev_dir, dev_dir_len, "%s/%s",
+		     SYSFS_USB_ROOT, device_id) >= (int)dev_dir_len)
+		return false;
+
+	return sysfs_is_dir(dev_dir);
+}
+
 static void collect_linked_usb_ports(const char *port_dir,
 				     char *ports_out, size_t ports_len,
 				     char *devs_out, size_t devs_len)
@@ -797,15 +889,14 @@ static void collect_linked_usb_ports(const char *port_dir,
 		return;
 
 	while ((ent = readdir(dir)) != NULL) {
-		const char *pstr;
-		int bus = 0;
-		int port = 0;
+		char dev_id[USBREP_STR_SHORT];
+		char dev_dir[USBREP_PATH_MAX];
+		char prod[USBREP_STR_MED];
+		char spd[USBREP_STR_SHORT];
+		uint32_t vid = 0, pid = 0;
 		int written;
 
-		if (strncmp(ent->d_name, "usb", 3) != 0)
-			continue;
-		pstr = strstr(ent->d_name, "port");
-		if (!pstr)
+		if (!usbrep_is_usb_hub_port_name(ent->d_name))
 			continue;
 
 		written = snprintf(ports_out + p_used, ports_len - p_used,
@@ -814,36 +905,29 @@ static void collect_linked_usb_ports(const char *port_dir,
 		if (written > 0 && (size_t)written < ports_len - p_used)
 			p_used += (size_t)written;
 
-		/* Resolve "usb<B>-port<P>" to connected USB device "<B>-<P>" */
-		if (sscanf(ent->d_name, "usb%d-port%d", &bus, &port) == 2) {
-			char dev_dir[USBREP_PATH_MAX];
-			char prod[USBREP_STR_MED];
-			char spd[USBREP_STR_SHORT];
-			uint32_t vid = 0, pid = 0;
+		/*
+		 * Hub port numbers are not USB device addresses. Follow the
+		 * hub-port "device" symlink (e.g. usb3-port4 -> 3-4).
+		 */
+		if (!resolve_hub_port_usb_device(port_dir, ent->d_name,
+						 dev_id, sizeof(dev_id),
+						 dev_dir, sizeof(dev_dir)))
+			continue;
 
-			if (snprintf(dev_dir, sizeof(dev_dir), "%s/%d-%d",
-				     SYSFS_USB_ROOT, bus,
-				     port) >= (int)sizeof(dev_dir))
-				continue;
-			if (!sysfs_is_dir(dev_dir))
-				continue;
+		sysfs_read_str(dev_dir, "product", prod, sizeof(prod));
+		sysfs_read_str(dev_dir, "speed", spd, sizeof(spd));
+		sysfs_read_hex32(dev_dir, "idVendor", &vid);
+		sysfs_read_hex32(dev_dir, "idProduct", &pid);
 
-			sysfs_read_str(dev_dir, "product", prod, sizeof(prod));
-			sysfs_read_str(dev_dir, "speed", spd, sizeof(spd));
-			sysfs_read_hex32(dev_dir, "idVendor", &vid);
-			sysfs_read_hex32(dev_dir, "idProduct", &pid);
-
-			written = snprintf(devs_out + d_used,
-					   devs_len - d_used,
-					   "%s%d-%d %s [%04x:%04x] (%sM)",
-					   d_used > 0 ? ", " : "",
-					   bus, port,
-					   prod[0] ? prod : "USB Device",
-					   vid & 0xffffu, pid & 0xffffu,
-					   spd[0] ? spd : "?");
-			if (written > 0 && (size_t)written < devs_len - d_used)
-				d_used += (size_t)written;
-		}
+		written = snprintf(devs_out + d_used, devs_len - d_used,
+				   "%s%s %s [%04x:%04x] (%sM)",
+				   d_used > 0 ? ", " : "",
+				   dev_id,
+				   prod[0] ? prod : "USB Device",
+				   vid & 0xffffu, pid & 0xffffu,
+				   spd[0] ? spd : "?");
+		if (written > 0 && (size_t)written < devs_len - d_used)
+			d_used += (size_t)written;
 	}
 
 	closedir(dir);
@@ -938,6 +1022,9 @@ void scan_typec_group(struct usbrep_tree *tree, struct usbrep_node *group)
 					 info->connected_usb,
 					 sizeof(info->connected_usb));
 		read_typec_power_supply(port_dir, ent->d_name, info);
+		usbrep_power_hist_push(&info->hist, info->voltage_now_uv,
+				       info->signed_current_ua,
+				       info->power_watts);
 
 		if (snprintf(sub_dir, sizeof(sub_dir), "%s/%s-cable",
 			     port_dir, ent->d_name) < (int)sizeof(sub_dir) &&
@@ -986,6 +1073,9 @@ static bool refresh_power_recursive(struct usbrep_node *node)
 		sysfs_read_str(node->sysfs_path, "power_operation_mode",
 			       cur->power_op_mode, sizeof(cur->power_op_mode));
 		read_typec_power_supply(node->sysfs_path, node->id, cur);
+		usbrep_power_hist_push(&cur->hist, cur->voltage_now_uv,
+				       cur->signed_current_ua,
+				       cur->power_watts);
 
 		if (cur->psy_online != prev.psy_online ||
 		    cur->voltage_now_uv != prev.voltage_now_uv ||

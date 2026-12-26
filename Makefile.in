@@ -21,6 +21,9 @@ RM_RF           = rm -rf
 MKDIR_P         = mkdir -p
 TAR             = tar
 SED             = sed
+STRIP           = strip
+GZIP            = gzip
+SHA256SUM       = sha256sum
 
 TARGET          = bin/$(PACKAGE_NAME)
 SRCS            = src/main.c \
@@ -46,6 +49,7 @@ HEADERS         = src/config.h \
                   src/sysfs_util.h \
                   src/devnodes.h \
                   src/usb_desc.h \
+                  src/typec.h \
                   src/hotplug.h \
                   src/priv.h \
                   src/export.h \
@@ -54,10 +58,27 @@ HEADERS         = src/config.h \
                   src/ui_details.h \
                   src/ui.h
 
+TEST_TARGET     = bin/$(PACKAGE_NAME)-test
+TEST_SRC        = tests/test_parsers.c
+TEST_OBJS       = tests/test_parsers.o \
+                  src/sysfs_util.o \
+                  src/typec.o \
+                  src/power.o \
+                  src/usb_desc.o \
+                  src/usb_ids.o
+
 MANPAGE         = doc/$(PACKAGE_NAME).1
+DOC_FILES       = LICENSE README.md CHANGELOG.md
 
 DIST_NAME       = $(PACKAGE_NAME)-$(PACKAGE_VERSION)
 DIST_TARBALL    = dst/$(DIST_NAME).tar.gz
+
+HOST_OS        := $(shell uname -s | tr '[:upper:]' '[:lower:]')
+HOST_ARCH      := $(shell uname -m)
+BIN_DIST_NAME   = $(DIST_NAME)-$(HOST_OS)-$(HOST_ARCH)
+BIN_DIST_DIR    = dst/$(BIN_DIST_NAME)
+BIN_TARBALL     = dst/$(BIN_DIST_NAME).tar.gz
+MAN_REL_DIR     = dst/man
 
 DEB_ARCH       := $(shell dpkg --print-architecture 2>/dev/null || uname -m)
 DEB_PKG         = dst/$(PACKAGE_NAME)_$(PACKAGE_VERSION)-1_$(DEB_ARCH).deb
@@ -69,7 +90,8 @@ RPM_SPEC        = dst/$(PACKAGE_NAME).spec
 ARCH_DIR        = dst/arch
 ALPINE_DIR      = dst/alpine
 
-.PHONY: all install uninstall clean distclean dist deb rpm arch alpine packages
+.PHONY: all install uninstall clean distclean dist deb rpm arch alpine packages \
+	test check manuals bindist checksums release
 
 all: $(TARGET)
 
@@ -80,18 +102,32 @@ $(TARGET): $(OBJS)
 src/%.o: src/%.c $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
+tests/%.o: tests/%.c $(HEADERS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc -c -o $@ $<
+
+$(TEST_TARGET): $(TEST_OBJS)
+	@$(MKDIR_P) bin
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(TEST_OBJS)
+
+test check: $(TEST_TARGET)
+	./$(TEST_TARGET)
+
 install: all
 	$(MKDIR_P) $(DESTDIR)$(BINDIR)
 	$(INSTALL) -m 0755 $(TARGET) $(DESTDIR)$(BINDIR)/$(PACKAGE_NAME)
 	$(MKDIR_P) $(DESTDIR)$(MANDIR)/man1
 	$(INSTALL) -m 0644 $(MANPAGE) $(DESTDIR)$(MANDIR)/man1/$(PACKAGE_NAME).1
+	$(MKDIR_P) $(DESTDIR)$(DOCDIR)
+	$(INSTALL) -m 0644 $(DOC_FILES) $(DESTDIR)$(DOCDIR)/
 
 uninstall:
 	$(RM) $(DESTDIR)$(BINDIR)/$(PACKAGE_NAME)
 	$(RM) $(DESTDIR)$(MANDIR)/man1/$(PACKAGE_NAME).1
+	$(RM) $(DESTDIR)$(MANDIR)/man1/$(PACKAGE_NAME).1.gz
+	$(RM) $(addprefix $(DESTDIR)$(DOCDIR)/,$(DOC_FILES) copyright changelog.gz)
 
 clean:
-	$(RM) $(OBJS) $(TARGET)
+	$(RM) $(OBJS) $(TARGET) $(TEST_OBJS) $(TEST_TARGET)
 	$(RM_RF) $(DEB_STAGE) $(RPM_STAGE)
 
 distclean: clean
@@ -100,12 +136,13 @@ distclean: clean
 
 dist:
 	@$(MKDIR_P) dst
-	$(TAR) --transform="s,^,$(DIST_NAME)/," -czf $(DIST_TARBALL) \
+	$(TAR) --sort=name --owner=0 --group=0 --numeric-owner \
+		--transform="s,^,$(DIST_NAME)/," -czf $(DIST_TARBALL) \
 		configure Makefile.in LICENSE README.md CHANGELOG.md PROJECT.md \
 		.gitignore $(MANPAGE) src/config.h.in src/version.h $(SRCS) \
 		src/usbrep.h src/sysfs_util.h src/devnodes.h src/usb_desc.h \
-		src/hotplug.h src/priv.h src/export.h src/usb_ids.h \
-		src/theme.h src/ui_details.h src/ui.h \
+		src/typec.h src/hotplug.h src/priv.h src/export.h src/usb_ids.h \
+		src/theme.h src/ui_details.h src/ui.h $(TEST_SRC) \
 		pck/deb/control.in \
 		pck/rpm/usbrep.spec.in \
 		pck/arch/PKGBUILD.in \
@@ -123,11 +160,26 @@ deb: all
 	$(MAKE) install DESTDIR=$(CURDIR)/$(DEB_STAGE) \
 		PREFIX=/usr BINDIR=/usr/bin MANDIR=/usr/share/man \
 		DOCDIR=/usr/share/doc/$(PACKAGE_NAME)
+	@if command -v $(STRIP) >/dev/null 2>&1; then \
+		$(STRIP) --strip-unneeded \
+			$(DEB_STAGE)/usr/bin/$(PACKAGE_NAME); \
+	fi
+	$(INSTALL) -m 0644 LICENSE \
+		$(DEB_STAGE)/usr/share/doc/$(PACKAGE_NAME)/copyright
+	@if [ -f $(DEB_STAGE)/usr/share/doc/$(PACKAGE_NAME)/CHANGELOG.md ]; then \
+		mv $(DEB_STAGE)/usr/share/doc/$(PACKAGE_NAME)/CHANGELOG.md \
+			$(DEB_STAGE)/usr/share/doc/$(PACKAGE_NAME)/changelog; \
+		$(GZIP) -n -9 \
+			$(DEB_STAGE)/usr/share/doc/$(PACKAGE_NAME)/changelog; \
+	fi
+	$(GZIP) -n -9 $(DEB_STAGE)/usr/share/man/man1/$(PACKAGE_NAME).1
 	$(SED) \
 		-e "s|@PKG_NAME@|$(PACKAGE_NAME)|g" \
 		-e "s|@PKG_VERSION@|$(PACKAGE_VERSION)|g" \
 		-e "s|@DEB_ARCH@|$(DEB_ARCH)|g" \
 		pck/deb/control.in > $(DEB_STAGE)/DEBIAN/control
+	@SIZE=$$(du -sk $(DEB_STAGE) | awk '{print $$1}'); \
+		echo "Installed-Size: $$SIZE" >> $(DEB_STAGE)/DEBIAN/control
 	dpkg-deb --root-owner-group --build $(DEB_STAGE) $(DEB_PKG)
 	@$(RM_RF) $(DEB_STAGE)
 	@echo "Created $(DEB_PKG)"
@@ -182,9 +234,116 @@ alpine: dist
 		-e "s|@PKG_VERSION@|$(PACKAGE_VERSION)|g" \
 		-e "s|@TARBALL_SHA512@|$${SHA512}|g" \
 		pck/alpine/APKBUILD.in > $(ALPINE_DIR)/APKBUILD
-	@echo "Created $(ALPINE_DIR)/APKBUILD (run abuild on Alpine Linux)"
+	@if command -v abuild >/dev/null 2>&1; then \
+		(cd $(ALPINE_DIR) && abuild -F) && \
+		cp $(ALPINE_DIR)/*.apk dst/ 2>/dev/null || true; \
+	else \
+		echo "Created $(ALPINE_DIR)/APKBUILD (run abuild on Alpine Linux)"; \
+	fi
+
+# Rendered manuals for the release bundle
+manuals:
+	@$(MKDIR_P) $(MAN_REL_DIR)
+	$(INSTALL) -m 0644 $(MANPAGE) $(MAN_REL_DIR)/$(PACKAGE_NAME).1
+	$(GZIP) -n -9 -c $(MANPAGE) > $(MAN_REL_DIR)/$(PACKAGE_NAME).1.gz
+	@if command -v groff >/dev/null 2>&1; then \
+		groff -man -ww -z $(MANPAGE); \
+		if command -v col >/dev/null 2>&1; then \
+			GROFF_NO_SGR=1 groff -man -Tutf8 $(MANPAGE) | col -bx \
+				> $(MAN_REL_DIR)/$(PACKAGE_NAME).1.txt; \
+		else \
+			GROFF_NO_SGR=1 groff -man -Tutf8 $(MANPAGE) \
+				> $(MAN_REL_DIR)/$(PACKAGE_NAME).1.txt; \
+		fi; \
+		if groff -man -Thtml $(MANPAGE) \
+			> $(MAN_REL_DIR)/$(PACKAGE_NAME).1.html 2>/dev/null; then \
+			:; \
+		else \
+			$(RM) $(MAN_REL_DIR)/$(PACKAGE_NAME).1.html; \
+			echo "Skipping HTML manual (groff html device unavailable)"; \
+		fi; \
+	elif command -v man >/dev/null 2>&1; then \
+		man -l $(MANPAGE) > $(MAN_REL_DIR)/$(PACKAGE_NAME).1.txt; \
+	else \
+		echo "error: groff or man is required to render manuals" >&2; \
+		exit 1; \
+	fi
+	@echo "Created manuals in $(MAN_REL_DIR)/"
+
+# Portable binary tarball with stripped binary, manuals, and docs
+bindist: all manuals
+	@$(RM_RF) $(BIN_DIST_DIR)
+	@$(MKDIR_P) $(BIN_DIST_DIR)/bin \
+		$(BIN_DIST_DIR)/share/man/man1 \
+		$(BIN_DIST_DIR)/share/doc/$(PACKAGE_NAME)
+	$(INSTALL) -m 0755 $(TARGET) $(BIN_DIST_DIR)/bin/$(PACKAGE_NAME)
+	@if command -v $(STRIP) >/dev/null 2>&1; then \
+		$(STRIP) --strip-unneeded $(BIN_DIST_DIR)/bin/$(PACKAGE_NAME); \
+	fi
+	$(INSTALL) -m 0644 $(MAN_REL_DIR)/$(PACKAGE_NAME).1 \
+		$(BIN_DIST_DIR)/share/man/man1/$(PACKAGE_NAME).1
+	$(INSTALL) -m 0644 $(MAN_REL_DIR)/$(PACKAGE_NAME).1.gz \
+		$(BIN_DIST_DIR)/share/man/man1/$(PACKAGE_NAME).1.gz
+	$(INSTALL) -m 0644 $(DOC_FILES) \
+		$(BIN_DIST_DIR)/share/doc/$(PACKAGE_NAME)/
+	@if [ -f $(MAN_REL_DIR)/$(PACKAGE_NAME).1.txt ]; then \
+		$(INSTALL) -m 0644 $(MAN_REL_DIR)/$(PACKAGE_NAME).1.txt \
+			$(BIN_DIST_DIR)/share/doc/$(PACKAGE_NAME)/; \
+	fi
+	@if [ -f $(MAN_REL_DIR)/$(PACKAGE_NAME).1.html ]; then \
+		$(INSTALL) -m 0644 $(MAN_REL_DIR)/$(PACKAGE_NAME).1.html \
+			$(BIN_DIST_DIR)/share/doc/$(PACKAGE_NAME)/; \
+	fi
+	@printf '%s\n' \
+		"Install $(PACKAGE_NAME) $(PACKAGE_VERSION) from this binary bundle:" \
+		"" \
+		"  sudo install -m 0755 bin/$(PACKAGE_NAME) /usr/local/bin/$(PACKAGE_NAME)" \
+		"  sudo mkdir -p /usr/local/share/man/man1 /usr/local/share/doc/$(PACKAGE_NAME)" \
+		"  sudo install -m 0644 share/man/man1/$(PACKAGE_NAME).1 /usr/local/share/man/man1/" \
+		"  sudo install -m 0644 share/doc/$(PACKAGE_NAME)/* /usr/local/share/doc/$(PACKAGE_NAME)/" \
+		"" \
+		"Or install the matching native package from the release directory." \
+		> $(BIN_DIST_DIR)/INSTALL
+	$(TAR) --sort=name --owner=0 --group=0 --numeric-owner \
+		-C dst -czf $(BIN_TARBALL) $(BIN_DIST_NAME)
+	@echo "Created $(BIN_TARBALL)"
+
+checksums:
+	@$(MKDIR_P) dst
+	@printf '%s\n' \
+		"$(PACKAGE_NAME) $(PACKAGE_VERSION) release" \
+		"host: $$(uname -s) $$(uname -m)" \
+		"built: $$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+		> dst/RELEASE
+	@cd dst && find . -type f ! -name SHA256SUMS \
+		! -path './.deb-stage/*' ! -path './.rpm-stage/*' \
+		| LC_ALL=C sort | xargs $(SHA256SUM) > SHA256SUMS
+	@echo "Created dst/SHA256SUMS"
 
 # Build source tarball, native packages, and cross-distro recipes into dst/
 packages: dist deb rpm arch alpine
 	@echo "Packaging complete. Artifacts in dst/:"
 	@ls -la dst/
+
+# Full release: tests, binaries, manuals, source, native packages, checksums
+release:
+	$(MAKE) check
+	$(RM_RF) dst
+	$(MKDIR_P) dst
+	$(MAKE) dist
+	$(MAKE) manuals
+	$(MAKE) bindist
+	@if command -v dpkg-deb >/dev/null 2>&1; then \
+		$(MAKE) deb; \
+	elif [ -f /etc/debian_version ]; then \
+		echo "error: dpkg-deb is required to build the .deb release" >&2; \
+		exit 1; \
+	else \
+		echo "Skipping .deb (dpkg-deb not found)"; \
+	fi
+	$(MAKE) rpm
+	$(MAKE) arch
+	$(MAKE) alpine
+	$(MAKE) checksums
+	@echo "Release $(PACKAGE_NAME) $(PACKAGE_VERSION) artifacts in dst/:"
+	@find dst -maxdepth 3 \( -type f -o -type d \) | LC_ALL=C sort

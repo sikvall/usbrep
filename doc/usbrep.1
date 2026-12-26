@@ -1,4 +1,4 @@
-.TH USBREP 1 "December 2026" "usbrep 0.1.0" "User Commands"
+.TH USBREP 1 "December 2026" "usbrep 1.0.0" "User Commands"
 .SH NAME
 usbrep \- interactive Linux USB, USB-C, Power Delivery, and cable reporter
 .SH SYNOPSIS
@@ -28,8 +28,38 @@ until reconnected.
 .SH OPTIONS
 .TP
 .BR \-d ", " \-\-dump
-Print the full UTF-8 topology tree to standard output and exit without starting
-the interactive interface.
+Print the full UTF-8 topology tree and per-node details to standard output and
+exit without starting the interactive interface.
+.TP
+.BR \-j ", " \-\-json
+Print the full USB and cable report as JSON to standard output and exit.
+.TP
+.BR \-w ", " \-\-watch
+Keep running, rescan on hotplug, poll live power every second, and reprint
+the dump (or emit NDJSON events when combined with
+.BR \-\-json ).
+.TP
+.BR \-\-device " " \fIID\fR
+Dump a single USB bus, hub, device, or interface subtree identified by
+.IR ID
+(for example
+.BR 3\-4 ).
+.TP
+.BR \-\-port " " \fIID\fR
+Dump a single USB Type-C port subtree identified by
+.IR ID
+(for example
+.BR port0 ).
+.TP
+.BR \-e ", " \-\-export
+Write a timestamped plain-text report
+(\fIusbrep-report-YYYYMMDD-HHMMSS.txt\fR) to the current working directory and
+print the generated filename.
+.TP
+.BR \-\-export\-json
+Write a timestamped JSON report
+(\fIusbrep-report-YYYYMMDD-HHMMSS.json\fR) to the current working directory and
+print the generated filename.
 .TP
 .BR \-V ", " \-\-version
 Display version information and exit.
@@ -76,9 +106,22 @@ to keep the filter or
 .B Esc
 to clear it.
 .TP
+.B ?
+Toggle the keyboard help overlay. Press
+.BR ? ,
+.BR Esc ,
+or
+.B Enter
+to close it.
+.TP
 .BR e ", " E
 Export a timestamped plain-text report
 (\fIusbrep-report-YYYYMMDD-HHMMSS.txt\fR) of the entire USB and cable tree to
+the current working directory.
+.TP
+.B J
+Export a timestamped JSON report
+(\fIusbrep-report-YYYYMMDD-HHMMSS.json\fR) of the entire USB and cable tree to
 the current working directory.
 .TP
 .BR r ", " R
@@ -128,12 +171,13 @@ identity VDOs, plugs, partners, and Alternate Modes.
 Source and Sink Power Delivery Object (PDO) capabilities.
 .TP
 .I /sys/class/power_supply/
-Correlated UCSI/USB power supplies and
+Correlated UCSI/USB power supplies, AC/Mains adapters, UPS units,
+system batteries, and
 .I hwmon
 voltage/current telemetry.
 .TP
 .I /sys/bus/thunderbolt/devices/
-USB4 and Thunderbolt host/device routers and retimer chips.
+USB4 and Thunderbolt security domains, host/device routers, and retimer chips.
 .TP
 .I /sys/bus/usb/devices/
 USB host controllers, hubs, connected devices, interfaces, bound drivers,

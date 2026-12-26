@@ -85,6 +85,7 @@ attr_t uei_node_attr(const struct usbrep_node *node)
 		return COLOR_PAIR(CP_TYPEC);
 	case USBREP_NODE_USB_BUS:
 	case USBREP_NODE_USB_HUB:
+	case USBREP_NODE_USB4_DOMAIN:
 	case USBREP_NODE_USB4_ROUTER:
 		return COLOR_PAIR(CP_BUS) | A_BOLD;
 	case USBREP_NODE_USB_INTERFACE:

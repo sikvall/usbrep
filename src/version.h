@@ -10,10 +10,10 @@
 #define USBREP_VERSION_H
 
 #define USBREP_NAME		"usbrep"
-#define USBREP_VERSION_MAJOR	0
-#define USBREP_VERSION_MINOR	1
+#define USBREP_VERSION_MAJOR	1
+#define USBREP_VERSION_MINOR	0
 #define USBREP_VERSION_PATCH	0
-#define USBREP_VERSION		"0.1.0"
+#define USBREP_VERSION		"1.0.0"
 
 #define USBREP_AUTHOR		"Täpp Anders Sikvall <anders@sikvall.se>"
 #define USBREP_LICENSE		"MIT"

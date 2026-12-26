@@ -66,6 +66,10 @@ static void detect_psy_protocol(struct usbrep_psy_info *info)
 	if (info->is_battery) {
 		snprintf(info->protocol, sizeof(info->protocol),
 			 "System Battery");
+	} else if (strcmp(info->psy_type, "Mains") == 0) {
+		snprintf(info->protocol, sizeof(info->protocol), "AC Mains");
+	} else if (strcmp(info->psy_type, "UPS") == 0) {
+		snprintf(info->protocol, sizeof(info->protocol), "UPS");
 	} else if (strstr(info->usb_type, "[PD_PPS]") != NULL) {
 		snprintf(info->protocol, sizeof(info->protocol), "USB-PD PPS");
 	} else if (strstr(info->usb_type, "[PD]") != NULL ||
@@ -302,6 +306,97 @@ static void scan_extcon_devices(struct usbrep_tree *tree,
 	closedir(dir);
 }
 
+void usbrep_power_hist_push(struct usbrep_power_hist *hist, long voltage_uv,
+			    long current_ua, double watts)
+{
+	if (!hist)
+		return;
+
+	hist->voltage_uv[hist->head] = voltage_uv;
+	hist->current_ua[hist->head] = current_ua;
+	hist->watts[hist->head] = (float)watts;
+	hist->head = (hist->head + 1) % USBREP_POWER_HIST;
+	if (hist->nr < USBREP_POWER_HIST)
+		hist->nr++;
+}
+
+void usbrep_power_hist_sparkline(const struct usbrep_power_hist *hist,
+				 char *buf, size_t len)
+{
+	static const char *const glyphs[] = {
+		"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"
+	};
+	unsigned int i;
+	unsigned int start;
+	double min_w = 0.0;
+	double max_w = 0.0;
+	double span;
+	size_t used = 0;
+
+	if (!buf || len == 0)
+		return;
+	buf[0] = '\0';
+	if (!hist || hist->nr == 0)
+		return;
+
+	usbrep_power_hist_watts_range(hist, &min_w, &max_w);
+	span = max_w - min_w;
+	start = (hist->nr < USBREP_POWER_HIST) ? 0 : hist->head;
+
+	for (i = 0; i < hist->nr; i++) {
+		unsigned int idx = (start + i) % USBREP_POWER_HIST;
+		int level = 0;
+		int n;
+
+		if (span > 0.0001) {
+			level = (int)(((hist->watts[idx] - min_w) / span) *
+				      7.0 + 0.5);
+			if (level < 0)
+				level = 0;
+			if (level > 7)
+				level = 7;
+		} else if (hist->watts[idx] != 0.0f) {
+			level = 4;
+		}
+
+		n = snprintf(buf + used, len - used, "%s", glyphs[level]);
+		if (n < 0 || (size_t)n >= len - used)
+			break;
+		used += (size_t)n;
+	}
+}
+
+bool usbrep_power_hist_watts_range(const struct usbrep_power_hist *hist,
+				   double *min_w, double *max_w)
+{
+	unsigned int i;
+	unsigned int start;
+	double lo;
+	double hi;
+
+	if (!hist || hist->nr == 0)
+		return false;
+
+	start = (hist->nr < USBREP_POWER_HIST) ? 0 : hist->head;
+	lo = hist->watts[start];
+	hi = hist->watts[start];
+	for (i = 1; i < hist->nr; i++) {
+		unsigned int idx = (start + i) % USBREP_POWER_HIST;
+		double w = hist->watts[idx];
+
+		if (w < lo)
+			lo = w;
+		if (w > hi)
+			hi = w;
+	}
+
+	if (min_w)
+		*min_w = lo;
+	if (max_w)
+		*max_w = hi;
+	return true;
+}
+
 void scan_power_group(struct usbrep_tree *tree, struct usbrep_node *group)
 {
 	DIR *dir;
@@ -328,7 +423,9 @@ void scan_power_group(struct usbrep_tree *tree, struct usbrep_node *group)
 				continue;
 
 			is_bat = (strcmp(ptype, "Battery") == 0);
-			if (!is_bat && strncmp(ptype, "USB", 3) != 0)
+			if (!is_bat && strncmp(ptype, "USB", 3) != 0 &&
+			    strcmp(ptype, "Mains") != 0 &&
+			    strcmp(ptype, "UPS") != 0)
 				continue;
 
 			node = node_create(USBREP_NODE_POWER_SUPPLY,
@@ -337,6 +434,10 @@ void scan_power_group(struct usbrep_tree *tree, struct usbrep_node *group)
 				continue;
 
 			read_psy_attrs(psy_dir, &node->data.psy, is_bat);
+			usbrep_power_hist_push(&node->data.psy.hist,
+					       node->data.psy.voltage_now_uv,
+					       node->data.psy.current_now_ua,
+					       node->data.psy.power_watts);
 			format_psy_label(node);
 
 			if (node_add_child(group, node) == 0)
@@ -362,6 +463,9 @@ bool refresh_power_node(struct usbrep_node *node)
 		struct usbrep_psy_info *cur = &node->data.psy;
 
 		read_psy_attrs(node->sysfs_path, cur, prev.is_battery);
+		cur->hist = prev.hist;
+		usbrep_power_hist_push(&cur->hist, cur->voltage_now_uv,
+				       cur->current_now_ua, cur->power_watts);
 		if (cur->online != prev.online ||
 		    cur->voltage_now_uv != prev.voltage_now_uv ||
 		    cur->current_now_ua != prev.current_now_ua ||

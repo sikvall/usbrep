@@ -48,6 +48,7 @@ struct ui_state {
 	int detail_scroll;
 	int detail_total;
 	bool search_mode;
+	bool help_mode;
 	char filter[USBREP_STR_SHORT];
 	char status_msg[USBREP_STR_MED];
 };
@@ -255,12 +256,13 @@ static void draw_footer(const struct ui_state *st, int rows, int cols)
 
 		snprintf(bar, sizeof(bar),
 			 "Filter: \"%s\" (Esc clear) | Tab Focus  "
-			 "r Rescan  e Export  p Probe  q Quit", st->filter);
+			 "? Help  r Rescan  e Export  J JSON  q Quit",
+			 st->filter);
 		mvaddnstr(rows - 1, 1, bar, cols - 2);
 	} else {
 		mvaddnstr(rows - 1, 1,
-			  "↑↓←→ Tree  Tab Focus  / Search  e Export  "
-			  "r Rescan  p Probe  q Quit",
+			  "↑↓←→ Tree  Tab Focus  / Search  ? Help  "
+			  "e Export  J JSON  r Rescan  p Probe  q Quit",
 			  cols - 2);
 	}
 	attroff(COLOR_PAIR(CP_TOPBAR));
@@ -476,6 +478,65 @@ static void sleep_ms(long ms)
 	nanosleep(&req, NULL);
 }
 
+static void draw_help_overlay(int rows, int cols)
+{
+	static const char *const lines[] = {
+		"Keyboard shortcuts",
+		"",
+		"↑/↓  k/j     Move selection or scroll Details",
+		"←/→  h/l     Collapse/expand or move to parent/child",
+		"Enter/Space  Toggle expand / collapse",
+		"Tab          Switch Tree / Details focus",
+		"[ / ]        Scroll Details without leaving the tree",
+		"/            Search and filter the tree",
+		"e            Export a timestamped text report",
+		"J            Export a timestamped JSON report",
+		"r            Rescan sysfs",
+		"p            On-demand sudo debugfs probe",
+		"?            Toggle this help overlay",
+		"q / Esc      Quit, or close help / clear filter",
+	};
+	int nlines = (int)(sizeof(lines) / sizeof(lines[0]));
+	int height = nlines + 2;
+	int width = 64;
+	int y0;
+	int x0;
+	int i;
+	WINDOW *win;
+
+	if (height > rows - 2)
+		height = rows - 2;
+	if (width > cols - 2)
+		width = cols - 2;
+	if (height < 4 || width < 20)
+		return;
+
+	y0 = (rows - height) / 2;
+	x0 = (cols - width) / 2;
+	win = newwin(height, width, y0, x0);
+	if (!win)
+		return;
+
+	wbkgd(win, COLOR_PAIR(CP_MAIN_BG));
+	wattron(win, COLOR_PAIR(CP_BORDER_ACTIVE));
+	box(win, 0, 0);
+	wattroff(win, COLOR_PAIR(CP_BORDER_ACTIVE));
+	wattron(win, COLOR_PAIR(CP_TITLE) | A_BOLD);
+	mvwprintw(win, 0, 2, " Help ");
+	wattroff(win, COLOR_PAIR(CP_TITLE) | A_BOLD);
+
+	for (i = 0; i < nlines && i + 1 < height - 1; i++) {
+		if (i == 0)
+			wattron(win, COLOR_PAIR(CP_LABEL) | A_BOLD);
+		mvwaddnstr(win, i + 1, 2, lines[i], width - 4);
+		if (i == 0)
+			wattroff(win, COLOR_PAIR(CP_LABEL) | A_BOLD);
+	}
+
+	wrefresh(win);
+	delwin(win);
+}
+
 /* --------------------------------------------------------------------------
  * Public UI entry point & plain-text dump
  * -------------------------------------------------------------------------- */
@@ -568,8 +629,9 @@ int usbrep_ui_run(struct usbrep_tree *tree)
 				st.detail_total = usbrep_ui_draw_details(
 					detail_win, sel, st.detail_scroll,
 					st.detail_focus);
-
 			doupdate();
+			if (st.help_mode)
+				draw_help_overlay(rows, cols);
 			need_redraw = false;
 		}
 
@@ -591,8 +653,8 @@ int usbrep_ui_run(struct usbrep_tree *tree)
 			need_redraw = true;
 		if (now != last_power_tick) {
 			last_power_tick = now;
-			if (usbrep_tree_refresh_power(st.tree))
-				need_redraw = true;
+			usbrep_tree_refresh_power(st.tree);
+			need_redraw = true;
 		}
 
 		if (st.nr_rows > 0 &&
@@ -625,6 +687,15 @@ int usbrep_ui_run(struct usbrep_tree *tree)
 
 			st.status_msg[0] = '\0';
 			need_redraw = true;
+
+			if (st.help_mode) {
+				if (ch == '?' || ch == 27 || ch == '\n' ||
+				    ch == '\r' || ch == KEY_ENTER)
+					st.help_mode = false;
+				else if (ch == 'q' || ch == 'Q')
+					running = false;
+				continue;
+			}
 
 			if (st.search_mode) {
 				size_t flen = strlen(st.filter);
@@ -668,6 +739,10 @@ int usbrep_ui_run(struct usbrep_tree *tree)
 					running = false;
 				}
 				break;
+			case '?':
+				st.help_mode = true;
+				st.search_mode = false;
+				break;
 			case '\t':
 				if (detail_win)
 					st.detail_focus = !st.detail_focus;
@@ -685,10 +760,12 @@ int usbrep_ui_run(struct usbrep_tree *tree)
 					st.detail_scroll++;
 				break;
 			case 'e':
-			case 'E': {
+			case 'E':
+			case 'J': {
 				char path[USBREP_STR_MED];
+				bool json = (ch == 'J');
 
-				if (usbrep_export_report(st.tree, path,
+				if (usbrep_export_report(st.tree, json, path,
 							 sizeof(path)) == 0)
 					snprintf(st.status_msg,
 						 sizeof(st.status_msg),
@@ -824,46 +901,4 @@ int usbrep_ui_run(struct usbrep_tree *tree)
 	usbrep_hotplug_close(hotplug_fd);
 	free(st.rows);
 	return 0;
-}
-
-static void dump_node_recursive(const struct usbrep_node *node,
-				int depth, bool is_last, uint32_t branch_mask)
-{
-	struct ui_row r;
-	char prefix[256];
-	size_t i;
-	uint32_t child_mask;
-
-	r.node = (struct usbrep_node *)node;
-	r.depth = depth;
-	r.is_last = is_last;
-	r.branch_mask = branch_mask;
-
-	build_tree_prefix(&r, prefix, sizeof(prefix));
-	printf("%s%s\n", prefix, node->label);
-
-	child_mask = branch_mask;
-	if (depth > 0 && depth <= UI_MAX_DEPTH && !is_last)
-		child_mask |= (1u << (depth - 1));
-
-	for (i = 0; i < node->nr_children; i++) {
-		bool child_last = (i + 1 == node->nr_children);
-
-		dump_node_recursive(node->children[i], depth + 1,
-				    child_last, child_mask);
-	}
-}
-
-void usbrep_tree_dump(const struct usbrep_tree *tree)
-{
-	size_t i;
-
-	if (!tree || !tree->root)
-		return;
-
-	for (i = 0; i < tree->root->nr_children; i++) {
-		bool is_last = (i + 1 == tree->root->nr_children);
-
-		dump_node_recursive(tree->root->children[i], 0, is_last, 0);
-	}
 }

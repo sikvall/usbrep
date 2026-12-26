@@ -31,8 +31,8 @@ Thunderbolt routers and retimers directly from Linux sysfs.
 %files
 %{_bindir}/@PKG_NAME@
 %{_mandir}/man1/@PKG_NAME@.1*
-%license LICENSE
+%{_pkgdocdir}/
 
 %changelog
-* Thu Dec 03 2026 Täpp Anders Sikvall <anders@sikvall.se> - @PKG_VERSION@-1
-- Initial RPM package for usbrep
+* Sat Dec 26 2026 Täpp Anders Sikvall <anders@sikvall.se> - @PKG_VERSION@-1
+- Package usbrep @PKG_VERSION@

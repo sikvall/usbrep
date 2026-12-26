@@ -19,9 +19,11 @@
 #define USBREP_STR_SHORT	64
 #define USBREP_STR_MED		128
 #define USBREP_STR_LONG		256
+#define USBREP_STR_DESC		512
 #define USBREP_PATH_MAX		512
 #define USBREP_MAX_ENDPOINTS	16
 #define USBREP_NEW_HIGHLIGHT_S	30
+#define USBREP_POWER_HIST	60
 
 /**
  * enum usbrep_node_state - Live connection lifecycle state of a tree node
@@ -49,9 +51,10 @@ enum usbrep_node_state {
  * @USBREP_NODE_TYPEC_PARTNER: Remote USB-C partner (portN-partner)
  * @USBREP_NODE_TYPEC_PDO:     USB Power Delivery Object (Source/Sink profile)
  * @USBREP_NODE_TYPEC_ALTMODE: USB-C Alternate Mode (DisplayPort, TBT, etc.)
+ * @USBREP_NODE_USB4_DOMAIN:   USB4 / Thunderbolt security domain
  * @USBREP_NODE_USB4_ROUTER:   USB4 / Thunderbolt host or device router
  * @USBREP_NODE_USB4_RETIMER:  USB4 / Thunderbolt cable or port retimer chip
- * @USBREP_NODE_POWER_SUPPLY:  USB/PD/QC power supply or system battery
+ * @USBREP_NODE_POWER_SUPPLY:  USB/PD/QC power supply, AC/Mains, or battery
  * @USBREP_NODE_EXTCON:        Linux extcon charger/cable detector
  */
 enum usbrep_node_type {
@@ -67,6 +70,7 @@ enum usbrep_node_type {
 	USBREP_NODE_TYPEC_PARTNER,
 	USBREP_NODE_TYPEC_PDO,
 	USBREP_NODE_TYPEC_ALTMODE,
+	USBREP_NODE_USB4_DOMAIN,
 	USBREP_NODE_USB4_ROUTER,
 	USBREP_NODE_USB4_RETIMER,
 	USBREP_NODE_POWER_SUPPLY,
@@ -120,6 +124,8 @@ struct usbrep_endpoint_info {
  * @driver:           Kernel driver bound to the device (if any)
  * @power_state:      Runtime PM status (active / suspended)
  * @power_control:    Runtime PM policy (auto / on)
+ * @bos_summary:      Decoded BOS / SuperSpeed / USB2-Extension capabilities
+ * @associations:     Interface Association Descriptor (IAD) summary
  */
 struct usbrep_usb_info {
 	int busnum;
@@ -153,6 +159,8 @@ struct usbrep_usb_info {
 	char driver[USBREP_STR_SHORT];
 	char power_state[USBREP_STR_SHORT];
 	char power_control[USBREP_STR_SHORT];
+	char bos_summary[USBREP_STR_DESC];
+	char associations[USBREP_STR_DESC];
 };
 
 /**
@@ -166,6 +174,7 @@ struct usbrep_usb_info {
  * @driver:           Kernel driver bound to this interface
  * @description:      Optional iInterface string descriptor
  * @dev_nodes:        OS device nodes (e.g. "/dev/video0, /dev/ttyUSB0, hci0")
+ * @class_detail:     Decoded HID/CDC/Audio/UVC class-specific descriptor summary
  * @endpoints:        Parsed endpoint descriptors from cached binary descriptors
  * @nr_endpoints:     Number of populated entries in @endpoints
  */
@@ -179,8 +188,25 @@ struct usbrep_iface_info {
 	char driver[USBREP_STR_SHORT];
 	char description[USBREP_STR_MED];
 	char dev_nodes[USBREP_STR_LONG];
+	char class_detail[USBREP_STR_DESC];
 	struct usbrep_endpoint_info endpoints[USBREP_MAX_ENDPOINTS];
 	size_t nr_endpoints;
+};
+
+/**
+ * struct usbrep_power_hist - Rolling one-second power telemetry history
+ * @voltage_uv:       Sampled voltage in microvolts
+ * @current_ua:       Sampled signed current in microamps
+ * @watts:            Sampled signed power in watts
+ * @nr:               Number of valid samples currently stored (0..60)
+ * @head:             Next write index in the ring buffer
+ */
+struct usbrep_power_hist {
+	long voltage_uv[USBREP_POWER_HIST];
+	long current_ua[USBREP_POWER_HIST];
+	float watts[USBREP_POWER_HIST];
+	unsigned int nr;
+	unsigned int head;
 };
 
 /**
@@ -212,6 +238,7 @@ struct usbrep_iface_info {
  * @power_watts:      Calculated live power in W (- = transmitting, + = recv)
  * @max_power_watts:  Calculated max negotiated power (V_max * I_max) in W
  * @is_sourcing:      True when this computer is transmitting power to a device
+ * @hist:             Rolling ~60s live V/A/W samples for the details sparkline
  */
 struct usbrep_typec_port_info {
 	char data_role[USBREP_STR_SHORT];
@@ -242,6 +269,7 @@ struct usbrep_typec_port_info {
 	double max_power_watts;
 	bool is_sourcing;
 	char debug_note[USBREP_STR_LONG];
+	struct usbrep_power_hist hist;
 };
 
 /**
@@ -367,6 +395,7 @@ struct usbrep_cable_info {
  * @max_power_watts:  Calculated max power (V_max * I_max) in W
  * @temp_decideg_c:   Temperature in 0.1 C (-9999 if unreported)
  * @model:            Optional model / manufacturer string (e.g. battery)
+ * @hist:             Rolling ~60s live V/A/W samples for the details sparkline
  */
 struct usbrep_psy_info {
 	char psy_type[USBREP_STR_SHORT];
@@ -390,6 +419,7 @@ struct usbrep_psy_info {
 	double max_power_watts;
 	int temp_decideg_c;
 	char model[USBREP_STR_MED];
+	struct usbrep_power_hist hist;
 };
 
 /**
@@ -416,6 +446,9 @@ struct usbrep_extcon_info {
  * @rx_speed:         RX link speed string (e.g. "20.0 Gb/s")
  * @tx_speed:         TX link speed string (e.g. "20.0 Gb/s")
  * @unique_id:        Device UUID string
+ * @security:         Domain security level ("none", "user", "secure", ...)
+ * @iommu_dma_protection: 1 if IOMMU DMA protection is active, 0 if not, -1 N/A
+ * @deauthorization:  1 if the domain supports deauthorization, 0 if not, -1 N/A
  */
 struct usbrep_usb4_info {
 	uint16_t vendor_id;
@@ -430,6 +463,9 @@ struct usbrep_usb4_info {
 	char rx_speed[USBREP_STR_SHORT];
 	char tx_speed[USBREP_STR_SHORT];
 	char unique_id[USBREP_STR_SHORT];
+	char security[USBREP_STR_SHORT];
+	int iommu_dma_protection;
+	int deauthorization;
 };
 
 /**
@@ -611,6 +647,49 @@ bool usbrep_tree_expire_new(struct usbrep_tree *tree, time_t now);
  * Return: true if any live power measurement or charging status changed.
  */
 bool usbrep_tree_refresh_power(struct usbrep_tree *tree);
+
+/**
+ * usbrep_tree_find_id - Find the first node whose sysfs id matches @id
+ * @tree: Scanned topology tree
+ * @id:   Node id such as "3-4", "port0", "BAT0", or "domain0"
+ *
+ * Return: Matching node pointer, or NULL if @id is absent.
+ */
+struct usbrep_node *usbrep_tree_find_id(struct usbrep_tree *tree,
+					const char *id);
+
+/**
+ * usbrep_power_hist_push - Append one live V/A/W sample to a history ring
+ * @hist:       History ring to update
+ * @voltage_uv: Sampled voltage in microvolts
+ * @current_ua: Sampled signed current in microamps
+ * @watts:      Sampled signed power in watts
+ */
+void usbrep_power_hist_push(struct usbrep_power_hist *hist, long voltage_uv,
+			    long current_ua, double watts);
+
+/**
+ * usbrep_power_hist_sparkline - Render history watts as a UTF-8 sparkline
+ * @hist: History ring to render
+ * @buf:  Destination buffer
+ * @len:  Size of @buf in bytes
+ *
+ * Writes one block glyph per stored sample, oldest first. An empty history
+ * produces an empty string.
+ */
+void usbrep_power_hist_sparkline(const struct usbrep_power_hist *hist,
+				 char *buf, size_t len);
+
+/**
+ * usbrep_power_hist_watts_range - Return min/max watts stored in @hist
+ * @hist:  History ring to inspect
+ * @min_w: Optional output for the lowest sampled wattage
+ * @max_w: Optional output for the highest sampled wattage
+ *
+ * Return: true if @hist contains at least one sample.
+ */
+bool usbrep_power_hist_watts_range(const struct usbrep_power_hist *hist,
+				   double *min_w, double *max_w);
 
 /**
  * usbrep_node_type_str - Return a human-readable name for a node type
